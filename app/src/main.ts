@@ -255,7 +255,8 @@ function describe(u: LiveUpdate): string {
   if (d.podsFailing) parts.push(`${d.podsFailing} failing`);
   if (d.deploymentsUnavailable)
     parts.push(`${d.deploymentsUnavailable} ${d.deploymentsUnavailable === 1 ? 'deployment' : 'deployments'} unavailable`);
-  if (!d.metricsAvailable) parts.push('no metrics-server, so CPU and memory are not heard');
+  if (!d.metricsAvailable && !d.prometheusAvailable) parts.push('no metrics-server, so CPU and memory are not heard');
+  if (!d.prometheusAvailable) parts.push('no Prometheus, so network and disk are not heard');
   if (!d.apiReachable) parts.push('API server unreachable');
   return `Live: ${u.cluster || 'cluster'}. ${parts.join(', ')}.`;
 }

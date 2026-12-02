@@ -15,6 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
+
+	"github.com/yeixio/thrum/collector/internal/prom"
 )
 
 // Cluster is the content the fake server reports.
@@ -23,6 +25,9 @@ type Cluster struct {
 	Pods        []corev1.Pod
 	Deployments []appsv1.Deployment
 	NodeMetrics []metricsv1beta1.NodeMetrics
+	// Answers for the stand-in Prometheus, in bytes per second.
+	NetworkBytesPerSec float64
+	DiskBytesPerSec    float64
 }
 
 func node(name string, ready bool) corev1.Node {
@@ -97,9 +102,11 @@ func Scenario(name string) (Cluster, error) {
 	for i := 0; i < 8; i++ {
 		c.Pods = append(c.Pods, pod("shop", fmt.Sprintf("web-%d", i), corev1.PodRunning, ""))
 	}
+	c.NetworkBytesPerSec, c.DiskBytesPerSec = 2<<20, 1<<20
 	switch name {
 	case "healthy":
 	case "busy":
+		c.NetworkBytesPerSec, c.DiskBytesPerSec = 300<<20, 120<<20
 		c.NodeMetrics = []metricsv1beta1.NodeMetrics{
 			usage("node-a", "3700m", "12Gi"), usage("node-b", "3600m", "11Gi"), usage("node-c", "3800m", "12Gi"),
 		}
@@ -245,6 +252,22 @@ func Handler(c Cluster) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	// A stand-in Prometheus on the same address. It only knows the
+	// collector's default queries.
+	mux.HandleFunc("/api/v1/query", func(w http.ResponseWriter, r *http.Request) {
+		answers := map[string]float64{
+			prom.DefaultNetworkQuery: c.NetworkBytesPerSec,
+			prom.DefaultDiskQuery:    c.DiskBytesPerSec,
+		}
+		w.Header().Set("Content-Type", "application/json")
+		v, ok := answers[r.URL.Query().Get("query")]
+		if !ok {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+			return
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[%d,"%g"]}]}}`,
+			time.Now().Unix(), v)
+	})
 	mux.HandleFunc("/api/v1/nodes", nodes)
 	mux.HandleFunc("/api/v1/pods", pods)
 	mux.HandleFunc("/api/v1/namespaces/", pods)

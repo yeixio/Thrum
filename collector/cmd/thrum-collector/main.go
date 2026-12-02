@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/yeixio/thrum/collector/internal/collect"
 	"github.com/yeixio/thrum/collector/internal/health"
+	"github.com/yeixio/thrum/collector/internal/prom"
 	"github.com/yeixio/thrum/collector/internal/server"
 )
 
@@ -37,6 +39,7 @@ type fileConfig struct {
 	PendingGrace      string         `json:"pendingGrace"`
 	AllowOrigins      []string       `json:"allowOrigins"`
 	Health            *health.Config `json:"health"`
+	Prometheus        prom.Config    `json:"prometheus"`
 }
 
 func main() {
@@ -49,12 +52,13 @@ func run() error {
 	var (
 		kubeconfig = flag.String("kubeconfig", "", "path to a kubeconfig file (default: $KUBECONFIG, then ~/.kube/config)")
 		kubeCtx    = flag.String("context", "", "kubeconfig context to use (default: the current context)")
-		configPath = flag.String("config", "", "path to a YAML config file")
+		configPath = flag.String("config", "", "path to a YAML config file (default: thrum/collector.yaml in your user config directory, if it exists)")
 		listen     = flag.String("listen", "", "address to serve on (default 127.0.0.1:7878)")
 		interval   = flag.Duration("interval", 0, "how often to publish state (default 2s)")
 		namespace  = flag.String("namespace", "", "watch pods and deployments in this namespace only")
 		exclude    = flag.String("exclude-namespaces", "", "comma-separated namespaces to ignore")
 		once       = flag.Bool("once", false, "print the current state as JSON and exit")
+		promURL    = flag.String("prometheus-url", "", "Prometheus address for network and disk activity, for example http://localhost:9090")
 		listCtx    = flag.Bool("list-contexts", false, "print the kubeconfig contexts as JSON and exit")
 	)
 	flag.Parse()
@@ -65,6 +69,17 @@ func run() error {
 
 	cfg := fileConfig{}
 	hcfg := health.DefaultConfig()
+	if *configPath == "" {
+		// The desktop app starts the collector with no flags, so settings
+		// like the Prometheus address live in a well-known file.
+		if dir, err := os.UserConfigDir(); err == nil {
+			candidate := filepath.Join(dir, "thrum", "collector.yaml")
+			if _, err := os.Stat(candidate); err == nil {
+				*configPath = candidate
+				log.Printf("using config %s", candidate)
+			}
+		}
+	}
 	if *configPath != "" {
 		raw, err := os.ReadFile(*configPath)
 		if err != nil {
@@ -130,7 +145,20 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var promSource *collect.PrometheusSource
+	if *promURL != "" {
+		cfg.Prometheus.URL = *promURL
+	}
+	if cfg.Prometheus.URL != "" {
+		pc, err := prom.NewClient(cfg.Prometheus)
+		if err != nil {
+			return err
+		}
+		promSource = collect.NewPrometheusSource(pc, cfg.Prometheus)
+	}
+
 	col := collect.New(client, metrics, collect.Options{
+		Prometheus:        promSource,
 		Namespace:         ns,
 		ExcludeNamespaces: excluded,
 		PendingGrace:      grace,
@@ -173,7 +201,16 @@ func run() error {
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
 		lastHealth := -1.0
+		lastPromErr := ""
 		for {
+			if e := col.PrometheusError(); e != lastPromErr {
+				if e != "" {
+					log.Printf("prometheus: %s (network and disk are silent until it answers)", e)
+				} else if lastPromErr != "" {
+					log.Printf("prometheus: answering again")
+				}
+				lastPromErr = e
+			}
 			if p, err := observe(); err != nil {
 				log.Printf("observe: %v", err)
 			} else {

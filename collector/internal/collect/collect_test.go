@@ -13,6 +13,9 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
+
+	"github.com/yeixio/thrum/collector/internal/health"
+	"github.com/yeixio/thrum/collector/internal/prom"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 )
 
@@ -260,5 +263,77 @@ func TestEvents(t *testing.T) {
 	}
 	if e := next(t, c); e.Type != Deployment || e.Name != "api" {
 		t.Fatalf("got %+v, want deployment for api", e)
+	}
+}
+
+type fakeProm struct {
+	answers map[string]float64
+	calls   int
+}
+
+func (f *fakeProm) Query(_ context.Context, q string) (float64, error) {
+	f.calls++
+	if v, ok := f.answers[q]; ok {
+		return v, nil
+	}
+	return 0, prom.ErrNoData
+}
+
+func TestPrometheusLoad(t *testing.T) {
+	cfg := prom.Config{NetworkFullBytesPerSecond: 100, DiskFullBytesPerSecond: 100}.WithDefaults()
+	fp := &fakeProm{answers: map[string]float64{
+		cfg.NetworkQuery: 25, cfg.DiskQuery: 100, cfg.CPUQuery: 0.5, cfg.MemoryQuery: 0.25,
+	}}
+	clock := now
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := New(fake.NewSimpleClientset(node("a", true)), nil, Options{
+		Now:        func() time.Time { return clock },
+		Prometheus: NewPrometheusSource(fp, cfg),
+	})
+	if !c.Start(ctx) {
+		t.Fatal("cache did not sync")
+	}
+	s, err := c.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.PrometheusAvailable || s.NetworkLoad != 0.5 || s.DiskLoad != 1 || s.NetworkBytesPerSec != 25 {
+		t.Fatalf("%+v", s)
+	}
+	if !s.HasUsageFractions || s.CPUFraction != 0.5 || s.MemoryFraction != 0.25 {
+		t.Fatalf("fractions: %+v", s)
+	}
+
+	// A second snapshot inside the poll interval reuses the answer.
+	calls := fp.calls
+	if _, err := c.Snapshot(ctx); err != nil || fp.calls != calls {
+		t.Fatalf("expected a cached reading, calls went %d -> %d", calls, fp.calls)
+	}
+	clock = clock.Add(20 * time.Second)
+	if _, err := c.Snapshot(ctx); err != nil || fp.calls == calls {
+		t.Fatal("expected a fresh poll after the interval")
+	}
+}
+
+func TestPrometheusFailureIsNotAHealthProblem(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := New(fake.NewSimpleClientset(node("a", true)), nil, Options{
+		Now:        func() time.Time { return now },
+		Prometheus: NewPrometheusSource(&fakeProm{}, prom.Config{}),
+	})
+	if !c.Start(ctx) {
+		t.Fatal("cache did not sync")
+	}
+	s, err := c.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.PrometheusAvailable || c.PrometheusError() == "" {
+		t.Fatalf("available=%v err=%q", s.PrometheusAvailable, c.PrometheusError())
+	}
+	if st := health.Evaluate(s, health.DefaultConfig()); st.Health != 100 {
+		t.Fatalf("health = %v, want 100", st.Health)
 	}
 }

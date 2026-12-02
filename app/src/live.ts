@@ -15,6 +15,7 @@ export interface LiveUpdate {
     deploymentsTotal: number;
     deploymentsUnavailable: number;
     metricsAvailable: boolean;
+    prometheusAvailable: boolean;
     apiReachable: boolean;
     apiLatencyMs: number;
   };

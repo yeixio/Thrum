@@ -57,6 +57,18 @@ type Snapshot struct {
 	MemoryUsage      float64 `json:"memoryUsageBytes"`
 	MemoryCapacity   float64 `json:"memoryCapacityBytes"`
 
+	// From Prometheus, when one is configured. NetworkLoad and DiskLoad are
+	// already scaled to 0..1. CPUFraction and MemoryFraction are used only
+	// when the Metrics API is not available.
+	PrometheusAvailable bool    `json:"prometheusAvailable"`
+	NetworkBytesPerSec  float64 `json:"networkBytesPerSecond"`
+	DiskBytesPerSec     float64 `json:"diskBytesPerSecond"`
+	NetworkLoad         float64 `json:"-"`
+	DiskLoad            float64 `json:"-"`
+	CPUFraction         float64 `json:"-"`
+	MemoryFraction      float64 `json:"-"`
+	HasUsageFractions   bool    `json:"-"`
+
 	APIReachable bool          `json:"apiReachable"`
 	APILatency   time.Duration `json:"-"`
 	APILatencyMS float64       `json:"apiLatencyMs"`
@@ -135,7 +147,14 @@ func Evaluate(s Snapshot, cfg Config) State {
 			st.Load.Memory = clamp01(s.MemoryUsage / s.MemoryCapacity)
 		}
 	}
-	// Network and disk need Prometheus, which arrives in a later phase.
+	if s.PrometheusAvailable {
+		st.Load.Network = clamp01(s.NetworkLoad)
+		st.Load.Disk = clamp01(s.DiskLoad)
+		if !s.MetricsAvailable && s.HasUsageFractions {
+			st.Load.CPU = clamp01(s.CPUFraction)
+			st.Load.Memory = clamp01(s.MemoryFraction)
+		}
+	}
 
 	c := &st.Conditions
 	c.PendingPods = severity(s.PodsPending, s.PodsTotal, 4, 0.3)

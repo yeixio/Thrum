@@ -159,3 +159,32 @@ func TestOneOutageWithSeveralSymptomsLeavesHeadroom(t *testing.T) {
 		t.Fatalf("health = %v, want between 10 and 40", st.Health)
 	}
 }
+
+func TestPrometheusSuppliesNetworkAndDisk(t *testing.T) {
+	s := healthy()
+	s.PrometheusAvailable = true
+	s.NetworkLoad, s.DiskLoad = 0.7, 1.4
+	s.CPUFraction, s.MemoryFraction, s.HasUsageFractions = 0.9, 0.9, true
+	st := Evaluate(s, DefaultConfig())
+	if st.Load.Network != 0.7 || st.Load.Disk != 1 {
+		t.Fatalf("load = %+v", st.Load)
+	}
+	// The Metrics API wins for CPU and memory when it is there.
+	if st.Load.CPU > 0.2 {
+		t.Fatalf("cpu = %v, want the Metrics API value", st.Load.CPU)
+	}
+	if st.Health != 100 {
+		t.Fatalf("busy network and disk must not lower health, got %v", st.Health)
+	}
+}
+
+func TestPrometheusFillsInForMissingMetricsServer(t *testing.T) {
+	s := healthy()
+	s.MetricsAvailable = false
+	s.PrometheusAvailable = true
+	s.CPUFraction, s.MemoryFraction, s.HasUsageFractions = 0.6, 0.4, true
+	st := Evaluate(s, DefaultConfig())
+	if st.Load.CPU != 0.6 || st.Load.Memory != 0.4 {
+		t.Fatalf("load = %+v", st.Load)
+	}
+}
