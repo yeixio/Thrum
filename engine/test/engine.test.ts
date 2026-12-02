@@ -10,6 +10,8 @@ import {
   healthyState,
   identityFor,
   mapStateToParams,
+  sanitizeProfile,
+  sanitizeSignatures,
   type ClusterState,
 } from '../src/index';
 import { noiseWorkletSource } from '../src/noise-kernel';
@@ -292,5 +294,48 @@ describe('cluster identities', () => {
   it('wraps around instead of failing for many clusters', () => {
     expect(identityFor(6)).toEqual(identityFor(0));
     expect(identityFor(-1)).toEqual(identityFor(5));
+  });
+});
+
+describe('custom profiles', () => {
+  it('keeps a valid profile as it is', () => {
+    expect(sanitizeProfile(PROFILES.ocean)).toEqual(PROFILES.ocean);
+  });
+
+  it('fills in what is missing and holds numbers to their safe range', () => {
+    const p = sanitizeProfile({ label: '  Mine  ', cutoff: 1e9, q: -4, grain: 'lots', mix: { brown: 7 } });
+    expect(p.label).toBe('Mine');
+    expect(p.cutoff).toBe(16000);
+    expect(p.q).toBe(0.3);
+    expect(p.grain).toBe(pink.grain);
+    expect(p.mix).toEqual({ white: 0, pink: 1, brown: 1, blue: 0 });
+  });
+
+  it('never yields a silent or broken profile', () => {
+    for (const bad of [null, 42, 'x', [], { mix: { white: 0, pink: 0, brown: 0, blue: 0 } }, { cutoff: NaN }]) {
+      const p = sanitizeProfile(bad);
+      expect(p.mix.white + p.mix.pink + p.mix.brown + p.mix.blue).toBeGreaterThan(0);
+      const params = mapStateToParams(healthyState(), p);
+      for (const v of Object.values(params)) expect(Number.isFinite(v)).toBe(true);
+    }
+  });
+});
+
+describe('custom event signatures', () => {
+  it('keeps good notes and drops unknown events and bad notes', () => {
+    const s = sanitizeSignatures({
+      podRestart: [{ ratio: 2, at: 0, dur: 0.3, peak: 0.1, wave: 'triangle' }, { ratio: -1 }, 'nope'],
+      launchMissiles: [{ ratio: 1 }],
+      deployment: 'not a list',
+    });
+    expect(Object.keys(s)).toEqual(['podRestart']);
+    expect(s.podRestart).toEqual([{ ratio: 2, at: 0, dur: 0.3, peak: 0.1, wave: 'triangle' }]);
+  });
+
+  it('cannot be made loud, long or endless', () => {
+    const many = Array.from({ length: 50 }, () => ({ ratio: 999, at: 60, dur: 60, peak: 5, wave: 'laser' }));
+    const notes = sanitizeSignatures({ nodeFailure: many }).nodeFailure!;
+    expect(notes).toHaveLength(8);
+    expect(notes[0]).toEqual({ ratio: 16, at: 2, dur: 2, peak: 0.3 });
   });
 });

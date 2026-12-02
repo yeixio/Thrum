@@ -1,5 +1,5 @@
 import { SoundscapeEngine, type EngineOptions } from './engine';
-import type { ProfileName } from './profiles';
+import type { Profile, ProfileName } from './profiles';
 import { clamp } from './types';
 
 /**
@@ -9,7 +9,7 @@ import { clamp } from './types';
  */
 export interface Identity {
   rootHz: number;
-  profile: ProfileName;
+  profile: ProfileName | Profile;
 }
 
 // Roots form a major chord over G2 (root, fifth, third, octave, and so

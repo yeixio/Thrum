@@ -7,11 +7,24 @@ import {
   SoundscapeMixer,
   healthyState,
   identityFor,
+  PROFILE_LIMITS,
   type ClusterState,
   type EventType,
-  type Identity,
-  type ProfileName,
+  type Profile,
 } from '@thrum/engine';
+import {
+  customId,
+  customKey,
+  exportSound,
+  importSound,
+  loadChoices,
+  loadSounds,
+  newSound,
+  resolve,
+  saveChoice,
+  saveSounds,
+  type CustomSound,
+} from './custom';
 import { deriveHealth } from './demo-health';
 import { isDesktop, listContexts, onTrayToggleSound, setTray, startCollector, stopCollector } from './desktop';
 import { connectLive, type LiveUpdate } from './live';
@@ -30,7 +43,9 @@ interface Source {
   kind: 'simulator' | 'live';
   /** The state this source wants heard. Sliders edit the simulator's. */
   state: ClusterState;
-  identity: Identity;
+  rootHz: number;
+  /** A built-in profile name, or "custom:<id>" for one of your own. */
+  profileKey: string;
   level: number;
   muted: boolean;
   engine: SoundscapeEngine | null;
@@ -42,6 +57,8 @@ interface Source {
 }
 
 const SIM_ID = 'simulator';
+const sounds: CustomSound[] = loadSounds();
+const choices = loadChoices();
 const settings = { volume: 0.5, sensitivity: 1, response: 1, eventGap: 1.5 };
 
 const simulator: Source = {
@@ -49,7 +66,8 @@ const simulator: Source = {
   name: 'Simulator',
   kind: 'simulator',
   state: healthyState(),
-  identity: { rootHz: 110, profile: 'pink' },
+  rootHz: 110,
+  profileKey: choices[SIM_ID] ?? 'pink',
   level: 1,
   muted: false,
   engine: null,
@@ -89,9 +107,11 @@ window.thrum = {
 };
 
 function engineOptions(src: Source) {
+  const sound = resolve(src.profileKey, sounds);
   return {
-    profile: src.identity.profile,
-    rootHz: src.identity.rootHz,
+    profile: sound.profile,
+    signatures: sound.events ?? undefined,
+    rootHz: src.rootHz,
     initialState: src.state,
     mapping: { sensitivity: settings.sensitivity },
     events: { minInterval: settings.eventGap, minIntervalPerType: Math.max(settings.eventGap, 4) },
@@ -105,6 +125,13 @@ async function attach(src: Source): Promise<void> {
   src.engine.setResponseScale(settings.response);
   mixer.setLevel(src.id, src.level);
   mixer.setMuted(src.id, src.muted);
+}
+
+/** Makes a source's engine play the profile the source has chosen. */
+function applyProfile(src: Source): void {
+  const sound = resolve(src.profileKey, sounds);
+  src.engine?.setProfile(sound.profile);
+  src.engine?.setEventSignatures(sound.events);
 }
 
 function eachEngine(fn: (e: SoundscapeEngine) => void): void {
@@ -254,17 +281,24 @@ function renderSources(): void {
 
     const profile = document.createElement('select');
     profile.setAttribute('aria-label', `Sound profile for ${src.name}`);
-    for (const p of PROFILE_NAMES) {
-      const o = document.createElement('option');
-      o.value = p;
-      o.textContent = PROFILES[p].label;
-      profile.append(o);
+    for (const p of PROFILE_NAMES) profile.append(new Option(PROFILES[p].label, p));
+    if (sounds.length) {
+      const group = document.createElement('optgroup');
+      group.label = 'Your profiles';
+      for (const snd of sounds) group.append(new Option(snd.profile.label, customKey(snd.id)));
+      profile.append(group);
     }
-    profile.value = src.identity.profile;
+    if (!customId(src.profileKey) || sounds.some((snd) => customKey(snd.id) === src.profileKey)) {
+      profile.value = src.profileKey;
+    } else {
+      src.profileKey = 'pink'; // the custom profile it used was deleted
+      profile.value = 'pink';
+    }
     profile.addEventListener('click', (e) => e.stopPropagation());
     profile.addEventListener('change', () => {
-      src.identity.profile = profile.value as ProfileName;
-      src.engine?.setProfile(src.identity.profile);
+      src.profileKey = profile.value;
+      saveChoice(src.id, src.profileKey);
+      applyProfile(src);
     });
 
     const level = document.createElement('input');
@@ -417,13 +451,15 @@ liveButton.addEventListener('click', async () => {
   liveStatus.textContent = '';
 
   const first = liveSources().length === 0;
+  const identity = identityFor(liveSources().length);
   const src: Source = {
     id: target.id,
     name: target.context ?? new URL(target.base).host,
     kind: 'live',
     state: healthyState(),
     // The simulator keeps its own identity, so live clusters count from 0.
-    identity: identityFor(liveSources().length),
+    rootHz: identity.rootHz,
+    profileKey: choices[target.id] ?? (identity.profile as string),
     level: 1,
     muted: false,
     engine: null,
@@ -550,6 +586,191 @@ slider(
     eachEngine((e) => e.setEventIntervals({ minInterval: v, minIntervalPerType: Math.max(v, 4) }));
   },
 );
+
+// ---- your profiles -----------------------------------------------------
+
+const customPick = $<HTMLSelectElement>('custom-pick');
+const customName = $<HTMLInputElement>('custom-name');
+const customNote = $('custom-note');
+let editingId: string | null = sounds[0]?.id ?? null;
+const editing = () => sounds.find((snd) => snd.id === editingId) ?? null;
+const customSliders: Slider[] = [];
+
+/** After an edit: save, and let every cluster using the profile hear it. */
+function soundChanged(snd: CustomSound): void {
+  saveSounds(sounds);
+  for (const src of sources) if (src.profileKey === customKey(snd.id)) applyProfile(src);
+}
+
+function editProfile(change: (p: Profile) => void): void {
+  const snd = editing();
+  if (!snd) return;
+  change(snd.profile);
+  soundChanged(snd);
+}
+
+const L = PROFILE_LIMITS;
+const pct = { min: 0, max: 1, step: 0.01 };
+for (const color of ['white', 'pink', 'brown', 'blue'] as const) {
+  const label = `${color[0]!.toUpperCase()}${color.slice(1)} noise`;
+  customSliders.push(slider($('custom-mix'), label, { ...pct, value: 0 }, (v) => editProfile((p) => (p.mix[color] = v))));
+}
+customSliders.push(
+  slider($('custom-mix'), 'Crackle', { ...pct, value: 0 }, (v) => editProfile((p) => (p.grain = v))),
+  slider($('custom-mix'), 'Tonal bed', { ...pct, value: 0 }, (v) => editProfile((p) => (p.bed = v))),
+  // Brightness is the filter cutoff, on a log scale so it moves evenly by ear.
+  slider(
+    $('custom-shape'),
+    'Brightness (Hz)',
+    { ...pct, value: 0, format: (v) => `${(cutoffAt(v) / 1000).toFixed(1)}k` },
+    (v) => editProfile((p) => (p.cutoff = cutoffAt(v))),
+  ),
+  slider(
+    $('custom-shape'),
+    'Resonance',
+    { min: L.q.min, max: L.q.max, step: 0.1, value: 0.5, format: (v) => v.toFixed(1) },
+    (v) => editProfile((p) => (p.q = v)),
+  ),
+  slider(
+    $('custom-shape'),
+    'Swell depth',
+    { min: L.swellDepth.min, max: L.swellDepth.max, step: 0.01, value: 0 },
+    (v) => editProfile((p) => (p.swellDepth = v)),
+  ),
+  slider(
+    $('custom-shape'),
+    'Swell length',
+    { min: 2, max: 60, step: 1, value: 20, format: (v) => `${Math.round(v)}s` },
+    (v) => editProfile((p) => (p.swellRate = 1 / v)),
+  ),
+  slider(
+    $('custom-shape'),
+    'Drift',
+    { min: L.wanderCents.min, max: L.wanderCents.max, step: 50, value: 0, format: (v) => `${(v / 1200).toFixed(1)} oct` },
+    (v) => editProfile((p) => (p.wanderCents = v)),
+  ),
+);
+
+function cutoffAt(pos: number): number {
+  return L.cutoff.min * Math.pow(L.cutoff.max / L.cutoff.min, pos);
+}
+function cutoffPos(hz: number): number {
+  return Math.log(hz / L.cutoff.min) / Math.log(L.cutoff.max / L.cutoff.min);
+}
+
+function renderCustom(): void {
+  customPick.replaceChildren();
+  for (const snd of sounds) customPick.append(new Option(snd.profile.label, snd.id));
+  const snd = editing();
+  customPick.hidden = sounds.length === 0;
+  $('custom-editor').hidden = !snd;
+  $<HTMLButtonElement>('custom-export').disabled = !snd;
+  $<HTMLButtonElement>('custom-delete').disabled = !snd;
+  if (!snd) return;
+  customPick.value = snd.id;
+  customName.value = snd.profile.label;
+  const p = snd.profile;
+  const values = [
+    p.mix.white, p.mix.pink, p.mix.brown, p.mix.blue, p.grain, p.bed,
+    cutoffPos(p.cutoff), p.q, p.swellDepth, Math.min(60, Math.max(2, 1 / p.swellRate)), p.wanderCents,
+  ];
+  customSliders.forEach((sl, i) => sl.set(values[i]!));
+  const own = Object.keys(snd.events) as EventType[];
+  customNote.textContent = own.length
+    ? `This profile has its own event sounds for: ${own.map((t) => EVENT_LABELS[t]).join(', ')}.`
+    : '';
+}
+
+/** Adds a sound, opens it in the editor and gives it to the focused cluster. */
+function adopt(snd: CustomSound): void {
+  sounds.push(snd);
+  editingId = snd.id;
+  saveSounds(sounds);
+  const src = focused();
+  src.profileKey = customKey(snd.id);
+  saveChoice(src.id, src.profileKey);
+  applyProfile(src);
+  renderSources();
+  renderCustom();
+}
+
+customPick.addEventListener('change', () => {
+  editingId = customPick.value;
+  renderCustom();
+});
+
+customName.addEventListener('input', () => {
+  const snd = editing();
+  if (!snd) return;
+  snd.profile.label = customName.value.trim().slice(0, 60) || 'Custom';
+  saveSounds(sounds);
+  const option = [...customPick.options].find((o) => o.value === snd.id);
+  if (option) option.textContent = snd.profile.label;
+});
+// Cluster rows show the name too. Rebuild them once typing has finished.
+customName.addEventListener('change', renderSources);
+
+$('custom-new').addEventListener('click', () => {
+  const src = focused();
+  const from = resolve(src.profileKey, sounds).profile;
+  const base = typeof from === 'string' ? PROFILES[from] : from;
+  const snd = newSound(base, `My ${base.label.replace(/ \(.*\)$/, '').toLowerCase()}`);
+  snd.events = { ...(resolve(src.profileKey, sounds).events ?? {}) };
+  adopt(snd);
+  customNote.textContent = `Now playing on ${src.name}. Move the sliders to shape it.`;
+});
+
+$('custom-delete').addEventListener('click', () => {
+  const snd = editing();
+  if (!snd) return;
+  sounds.splice(sounds.indexOf(snd), 1);
+  saveSounds(sounds);
+  for (const src of sources) {
+    if (src.profileKey !== customKey(snd.id)) continue;
+    src.profileKey = 'pink';
+    saveChoice(src.id, 'pink');
+    applyProfile(src);
+  }
+  editingId = sounds[0]?.id ?? null;
+  renderSources();
+  renderCustom();
+  customNote.textContent = `Deleted "${snd.profile.label}".`;
+});
+
+$('custom-export').addEventListener('click', () => {
+  const snd = editing();
+  if (!snd) return;
+  if (isDesktop) {
+    // The desktop window cannot download a file, so the profile is copied.
+    navigator.clipboard.writeText(exportSound(snd)).then(
+      () => (customNote.textContent = 'Copied to the clipboard. Paste it into a .json file to share it.'),
+      () => (customNote.textContent = 'Could not copy the profile to the clipboard.'),
+    );
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([exportSound(snd)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${snd.profile.label.replace(/[^\w-]+/g, '-').toLowerCase() || 'profile'}.thrum.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+const customFile = $<HTMLInputElement>('custom-file');
+$('custom-import').addEventListener('click', () => customFile.click());
+customFile.addEventListener('change', async () => {
+  const file = customFile.files?.[0];
+  customFile.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 100_000) throw new Error('That file is too large to be a Thrum profile.');
+    const snd = importSound(await file.text());
+    adopt(snd);
+    customNote.textContent = `Imported "${snd.profile.label}". Now playing on ${focused().name}.`;
+  } catch (err) {
+    customNote.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
 
 // ---- scenarios and events --------------------------------------------
 
@@ -693,5 +914,6 @@ function draw(): void {
 }
 
 renderSources();
+renderCustom();
 focus(SIM_ID);
 draw();
