@@ -8,6 +8,7 @@ import {
   PROFILE_NAMES,
   StateSmoother,
   healthyState,
+  identityFor,
   mapStateToParams,
   type ClusterState,
 } from '../src/index';
@@ -274,5 +275,22 @@ describe('noise kernel', () => {
     expect(ok).toBe(true);
     expect(rms(out[0]![0]!)).toBeGreaterThan(0);
     expect(out[0]![0]).not.toEqual(out[0]![1]);
+  });
+});
+
+describe('cluster identities', () => {
+  it('gives each cluster a distinct root and profile, consonant with the first', () => {
+    const ids = [0, 1, 2, 3].map(identityFor);
+    expect(new Set(ids.map((i) => i.rootHz)).size).toBe(4);
+    expect(new Set(ids.map((i) => i.profile)).size).toBe(4);
+    // A major chord over the first root: fifth, third, octave.
+    expect(ids[1]!.rootHz / ids[0]!.rootHz).toBeCloseTo(3 / 2);
+    expect(ids[2]!.rootHz / ids[0]!.rootHz).toBeCloseTo(5 / 4);
+    expect(ids[3]!.rootHz / ids[0]!.rootHz).toBeCloseTo(2);
+  });
+
+  it('wraps around instead of failing for many clusters', () => {
+    expect(identityFor(6)).toEqual(identityFor(0));
+    expect(identityFor(-1)).toEqual(identityFor(5));
   });
 });

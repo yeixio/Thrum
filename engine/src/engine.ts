@@ -43,6 +43,22 @@ interface Lfo {
 
 const CONTROL_INTERVAL_MS = 50;
 
+// The worklet may only be registered once per audio context, however many
+// engines share that context.
+const workletReady = new WeakMap<BaseAudioContext, Promise<void>>();
+
+function loadWorklet(ctx: BaseAudioContext): Promise<void> {
+  let ready = workletReady.get(ctx);
+  if (!ready) {
+    const url = URL.createObjectURL(new Blob([noiseWorkletSource()], { type: 'application/javascript' }));
+    ready = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    workletReady.set(ctx, ready);
+    // A failed load should be retried by the next engine, not remembered.
+    ready.catch(() => workletReady.delete(ctx));
+  }
+  return ready;
+}
+
 /**
  * The soundscape: four layers mixed to one output.
  *
@@ -71,6 +87,7 @@ export class SoundscapeEngine {
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastTick = 0;
   private running = false;
+  private ownsContext = false;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Nodes
@@ -113,13 +130,10 @@ export class SoundscapeEngine {
 
   static async create(opts: EngineOptions = {}): Promise<SoundscapeEngine> {
     const ctx = opts.context ?? new AudioContext({ latencyHint: 'playback' });
-    const url = URL.createObjectURL(new Blob([noiseWorkletSource()], { type: 'application/javascript' }));
-    try {
-      await ctx.audioWorklet.addModule(url);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    await loadWorklet(ctx);
     const engine = new SoundscapeEngine(ctx, opts);
+    // An engine only suspends or closes a context it created itself.
+    engine.ownsContext = !opts.context;
     engine.build();
     engine.apply(0);
     return engine;
@@ -321,7 +335,7 @@ export class SoundscapeEngine {
       this.stopTimer = null;
     }
     const ctx = this.context;
-    if ('resume' in ctx && ctx.state !== 'running') await (ctx as AudioContext).resume();
+    if (this.ownsContext && 'resume' in ctx && ctx.state !== 'running') await (ctx as AudioContext).resume();
     this.running = true;
     this.fadeMaster(this.volume, 0.6);
     if (!this.timer) {
@@ -341,7 +355,7 @@ export class SoundscapeEngine {
     const ctx = this.context;
     this.stopTimer = setTimeout(() => {
       this.stopTimer = null;
-      if (!this.running && 'suspend' in ctx) void (ctx as AudioContext).suspend();
+      if (!this.running && this.ownsContext && 'suspend' in ctx) void (ctx as AudioContext).suspend();
     }, 1200);
   }
 
@@ -383,6 +397,14 @@ export class SoundscapeEngine {
 
   setProfile(name: ProfileName): void {
     this.profileName = name;
+  }
+
+  get profileKey(): ProfileName {
+    return this.profileName;
+  }
+
+  get root(): number {
+    return this.rootHz;
   }
 
   setVolume(v: number): void {
@@ -435,6 +457,6 @@ export class SoundscapeEngine {
     }
     this.master.disconnect();
     const ctx = this.context;
-    if ('close' in ctx && ctx.state !== 'closed') await (ctx as AudioContext).close();
+    if (this.ownsContext && 'close' in ctx && ctx.state !== 'closed') await (ctx as AudioContext).close();
   }
 }

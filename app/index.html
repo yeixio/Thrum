@@ -11,7 +11,7 @@
       <header>
         <div>
           <h1>Thrum</h1>
-          <p class="sub">Hear the health of your cluster. Use the simulator, or connect to a live collector.</p>
+          <p class="sub">Hear the health of your clusters. Use the simulator, or connect real ones.</p>
         </div>
         <button id="power" class="primary" aria-pressed="false">Start sound</button>
       </header>
@@ -21,21 +21,22 @@
           <div id="orb" class="orb"></div>
           <div class="health">
             <span id="health-value">100</span>
-            <span class="label">health heard</span>
+            <span class="label" id="focus-name">health heard</span>
           </div>
         </div>
         <canvas id="spectrum" width="900" height="200" aria-label="Live spectrum of the sound"></canvas>
       </section>
 
       <section>
-        <h2>Source</h2>
+        <h2>Clusters <span class="hint">each has its own sound. Click one to look at it.</span></h2>
+        <div id="sources" class="sources"></div>
         <div class="source">
           <select id="live-context" aria-label="Cluster" hidden></select>
           <input id="live-url" type="url" value="http://127.0.0.1:7878" aria-label="Collector address" />
           <input id="live-token" type="password" placeholder="Token (optional)" aria-label="Collector token" />
-          <button id="live-connect">Connect to cluster</button>
+          <button id="live-connect">Connect a cluster</button>
         </div>
-        <p id="live-status" class="note">Simulator. Run <code>thrum-collector</code> and connect to hear a real cluster.</p>
+        <p id="live-status" class="note"></p>
       </section>
 
       <section class="sim">
@@ -69,10 +70,6 @@
         </section>
         <section>
           <h2>Listening</h2>
-          <label class="row">
-            <span>Sound profile</span>
-            <select id="profile"></select>
-          </label>
           <div id="listening"></div>
         </section>
       </div>

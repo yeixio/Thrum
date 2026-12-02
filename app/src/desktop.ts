@@ -20,7 +20,8 @@ export const listContexts = () => invoke<Contexts>('list_contexts');
 /** Starts the bundled collector for a context and resolves once it serves. */
 export const startCollector = (context: string) => invoke<Connection>('start_collector', { context });
 
-export const stopCollector = () => invoke<void>('stop_collector');
+/** Stops the collector for one context, or every collector when none is given. */
+export const stopCollector = (context?: string) => invoke<void>('stop_collector', { context: context ?? null });
 
 /** Shows health beside the tray icon. Pass null to clear it. */
 export const setTray = (health: number | null, cluster: string | null) =>

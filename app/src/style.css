@@ -263,3 +263,84 @@ body.live .sim input,
 body.live .sim button {
   pointer-events: none;
 }
+
+.sources {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.src {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1.4fr) 44px minmax(120px, 1fr) minmax(90px, 0.8fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #11161c;
+  cursor: pointer;
+}
+
+.src.focused {
+  border-color: var(--accent);
+}
+
+.src.silent .src-name,
+.src.silent .src-health {
+  opacity: 0.5;
+}
+
+.src-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: hsl(var(--hue, 165) 65% 50%);
+}
+
+.src-name {
+  min-width: 0;
+}
+
+.src-name strong {
+  display: block;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.src-name small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.src-health {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  text-align: right;
+}
+
+.src-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.src-actions button {
+  padding: 4px 9px;
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .src {
+    grid-template-columns: 14px minmax(0, 1fr) 44px;
+  }
+
+  .src select,
+  .src input[type='range'],
+  .src-actions {
+    grid-column: 2 / 4;
+  }
+}

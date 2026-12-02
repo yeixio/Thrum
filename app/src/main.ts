@@ -4,9 +4,12 @@ import {
   PROFILES,
   PROFILE_NAMES,
   SoundscapeEngine,
+  SoundscapeMixer,
   healthyState,
+  identityFor,
   type ClusterState,
   type EventType,
+  type Identity,
   type ProfileName,
 } from '@thrum/engine';
 import { deriveHealth } from './demo-health';
@@ -16,20 +19,97 @@ import { SCENARIOS, type Scenario } from './scenarios';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-let engine: SoundscapeEngine | null = null;
-const state: ClusterState = healthyState();
+// ---- sources ---------------------------------------------------------
+//
+// A source is one thing being listened to: the built-in simulator, or a
+// live cluster. Each has its own engine, and so its own sound identity.
+
+interface Source {
+  id: string;
+  name: string;
+  kind: 'simulator' | 'live';
+  /** The state this source wants heard. Sliders edit the simulator's. */
+  state: ClusterState;
+  identity: Identity;
+  level: number;
+  muted: boolean;
+  engine: SoundscapeEngine | null;
+  /** Live only. */
+  note: string;
+  close?: () => void;
+  context?: string;
+  row?: { root: HTMLElement; health: HTMLElement; note: HTMLElement; mute: HTMLButtonElement; solo: HTMLButtonElement };
+}
+
+const SIM_ID = 'simulator';
+const settings = { volume: 0.5, sensitivity: 1, response: 1, eventGap: 1.5 };
+
+const simulator: Source = {
+  id: SIM_ID,
+  name: 'Simulator',
+  kind: 'simulator',
+  state: healthyState(),
+  identity: { rootHz: 110, profile: 'pink' },
+  level: 1,
+  muted: false,
+  engine: null,
+  note: 'A pretend cluster you control with the sliders below.',
+};
+const sources: Source[] = [simulator];
+let focusedId = SIM_ID;
+let mixer: SoundscapeMixer | null = null;
 let autoHealth = true;
 let stormTimer: ReturnType<typeof setInterval> | null = null;
 
-const settings = { profile: 'pink' as ProfileName, volume: 0.5, sensitivity: 1, response: 1, eventGap: 1.5 };
+const focused = () => sources.find((s) => s.id === focusedId) ?? simulator;
+const liveSources = () => sources.filter((s) => s.kind === 'live');
 
 // Exposed for automated checks and for poking at the engine from the console.
 declare global {
   interface Window {
-    thrum: { engine: SoundscapeEngine | null; state: ClusterState };
+    thrum: {
+      readonly mixer: SoundscapeMixer | null;
+      readonly engine: SoundscapeEngine | null;
+      readonly state: ClusterState;
+      readonly sources: Source[];
+    };
   }
 }
-window.thrum = { engine: null, state };
+window.thrum = {
+  get mixer() {
+    return mixer;
+  },
+  get engine() {
+    return focused().engine;
+  },
+  get state() {
+    return focused().state;
+  },
+  sources,
+};
+
+function engineOptions(src: Source) {
+  return {
+    profile: src.identity.profile,
+    rootHz: src.identity.rootHz,
+    initialState: src.state,
+    mapping: { sensitivity: settings.sensitivity },
+    events: { minInterval: settings.eventGap, minIntervalPerType: Math.max(settings.eventGap, 4) },
+  };
+}
+
+/** Gives a source its engine. Only possible once sound has been started. */
+async function attach(src: Source): Promise<void> {
+  if (!mixer || src.engine) return;
+  src.engine = await mixer.add(src.id, engineOptions(src));
+  src.engine.setResponseScale(settings.response);
+  mixer.setLevel(src.id, src.level);
+  mixer.setMuted(src.id, src.muted);
+}
+
+function eachEngine(fn: (e: SoundscapeEngine) => void): void {
+  for (const s of sources) if (s.engine) fn(s.engine);
+}
 
 // ---- sliders ---------------------------------------------------------
 
@@ -83,17 +163,18 @@ const LABELS: Record<string, string> = {
 
 const unit = { min: 0, max: 1, step: 0.01 };
 const sliders: Record<string, Slider> = {};
+const sim = simulator.state;
 
 for (const k of LOAD_KEYS) {
-  sliders[k] = slider($('load'), LABELS[k]!, { ...unit, value: state.load[k] }, (v) => {
-    state.load[k] = v;
-    changed();
+  sliders[k] = slider($('load'), LABELS[k]!, { ...unit, value: sim.load[k] }, (v) => {
+    sim.load[k] = v;
+    simChanged();
   });
 }
 for (const k of CONDITION_KEYS) {
-  sliders[k] = slider($('conditions'), LABELS[k]!, { ...unit, value: state.conditions[k] }, (v) => {
-    state.conditions[k] = v;
-    changed();
+  sliders[k] = slider($('conditions'), LABELS[k]!, { ...unit, value: sim.conditions[k] }, (v) => {
+    sim.conditions[k] = v;
+    simChanged();
   });
 }
 const healthSlider = slider(
@@ -105,150 +186,156 @@ const healthSlider = slider(
       autoHealth = false;
       $<HTMLInputElement>('auto-health').checked = false;
     }
-    state.health = v;
-    push();
+    sim.health = v;
+    simulator.engine?.setState(sim);
   },
 );
-
 const anomalySlider = slider($('anomaly-row'), 'Unusual activity', { ...unit, value: 0 }, (v) => {
-  state.anomaly = v;
-  push();
+  sim.anomaly = v;
+  simulator.engine?.setState(sim);
 });
 
 $<HTMLInputElement>('auto-health').addEventListener('change', (e) => {
   autoHealth = (e.target as HTMLInputElement).checked;
-  changed();
+  simChanged();
 });
 
-function changed(): void {
+/** Called after the simulator's sliders change. */
+function simChanged(): void {
   if (autoHealth) {
-    state.health = deriveHealth(state);
-    healthSlider.set(state.health);
+    sim.health = deriveHealth(sim);
+    if (focusedId === SIM_ID) healthSlider.set(sim.health);
   }
-  push();
+  simulator.engine?.setState(sim);
 }
 
-function push(): void {
-  engine?.setState(state);
-}
-
-// ---- listening settings ----------------------------------------------
-
-const profileSelect = $<HTMLSelectElement>('profile');
-for (const name of PROFILE_NAMES) {
-  const o = document.createElement('option');
-  o.value = name;
-  o.textContent = PROFILES[name].label;
-  profileSelect.append(o);
-}
-profileSelect.value = settings.profile;
-profileSelect.addEventListener('change', () => {
-  settings.profile = profileSelect.value as ProfileName;
-  engine?.setProfile(settings.profile);
-});
-
-slider($('listening'), 'Volume', { ...unit, value: settings.volume }, (v) => {
-  settings.volume = v;
-  engine?.setVolume(v);
-});
-slider(
-  $('listening'),
-  'Sensitivity',
-  { min: 0.5, max: 2, step: 0.05, value: 1, format: (v) => `${v.toFixed(2)}x` },
-  (v) => {
-    settings.sensitivity = v;
-    engine?.setSensitivity(v);
-  },
-);
-slider(
-  $('listening'),
-  'Response time',
-  { min: 0.1, max: 3, step: 0.05, value: 1, format: (v) => `${v.toFixed(2)}x` },
-  (v) => {
-    settings.response = v;
-    engine?.setResponseScale(v);
-  },
-);
-slider(
-  $('listening'),
-  'Event spacing',
-  { min: 0.5, max: 10, step: 0.5, value: 1.5, format: (v) => `${v.toFixed(1)}s` },
-  (v) => {
-    settings.eventGap = v;
-    engine?.setEventIntervals({ minInterval: v, minIntervalPerType: Math.max(v, 4) });
-  },
-);
-
-// ---- scenarios and events --------------------------------------------
-
-function applyScenario(sc: Scenario, button: HTMLButtonElement): void {
-  const base = healthyState();
-  Object.assign(state.load, base.load, sc.load);
-  Object.assign(state.conditions, base.conditions, sc.conditions);
-  state.anomaly = sc.anomaly ?? 0;
-  anomalySlider.set(state.anomaly);
+/** Points the sliders at a source's state. They only edit the simulator. */
+function showState(state: ClusterState): void {
   for (const k of LOAD_KEYS) sliders[k]!.set(state.load[k]);
   for (const k of CONDITION_KEYS) sliders[k]!.set(state.conditions[k]);
-  autoHealth = true;
-  $<HTMLInputElement>('auto-health').checked = true;
-  changed();
-  $('scenario-note').textContent = sc.note;
-  for (const b of $('scenarios').querySelectorAll('button')) b.classList.toggle('active', b === button);
+  healthSlider.set(state.health);
+  anomalySlider.set(state.anomaly ?? 0);
+}
 
-  if (stormTimer) clearInterval(stormTimer);
-  stormTimer = null;
-  if (sc.repeatEvent) {
-    const ev = sc.repeatEvent;
-    // Fired far more often than the engine will play it, to show rate limiting.
-    stormTimer = setInterval(() => fire(ev), 400);
+// ---- the cluster list -------------------------------------------------
+
+const sourcesEl = $('sources');
+const hueFor = (health: number) => Math.round((health / 100) * 165); // red at 0, teal at 100
+
+function button(text: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return b;
+}
+
+function renderSources(): void {
+  sourcesEl.replaceChildren();
+  for (const src of sources) {
+    const root = document.createElement('div');
+    root.className = 'src';
+    root.addEventListener('click', () => focus(src.id));
+
+    const dot = document.createElement('span');
+    dot.className = 'src-dot';
+
+    const name = document.createElement('div');
+    name.className = 'src-name';
+    const title = document.createElement('strong');
+    title.textContent = src.name;
+    const note = document.createElement('small');
+    name.append(title, note);
+
+    const health = document.createElement('span');
+    health.className = 'src-health';
+
+    const profile = document.createElement('select');
+    profile.setAttribute('aria-label', `Sound profile for ${src.name}`);
+    for (const p of PROFILE_NAMES) {
+      const o = document.createElement('option');
+      o.value = p;
+      o.textContent = PROFILES[p].label;
+      profile.append(o);
+    }
+    profile.value = src.identity.profile;
+    profile.addEventListener('click', (e) => e.stopPropagation());
+    profile.addEventListener('change', () => {
+      src.identity.profile = profile.value as ProfileName;
+      src.engine?.setProfile(src.identity.profile);
+    });
+
+    const level = document.createElement('input');
+    level.type = 'range';
+    level.min = '0';
+    level.max = '1';
+    level.step = '0.01';
+    level.value = String(src.level);
+    level.setAttribute('aria-label', `Level for ${src.name}`);
+    level.addEventListener('click', (e) => e.stopPropagation());
+    level.addEventListener('input', () => {
+      src.level = Number(level.value);
+      mixer?.setLevel(src.id, src.level);
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'src-actions';
+    const mute = button('Mute', () => {
+      src.muted = !src.muted;
+      mixer?.setMuted(src.id, src.muted);
+      refreshRows();
+    });
+    const solo = button('Solo', () => {
+      soloId = soloId === src.id ? null : src.id;
+      mixer?.setSolo(soloId);
+      refreshRows();
+    });
+    actions.append(mute, solo);
+    if (src.kind === 'live') actions.append(button('Disconnect', () => void disconnect(src)));
+
+    root.append(dot, name, health, profile, level, actions);
+    sourcesEl.append(root);
+    src.row = { root, health, note, mute, solo };
+  }
+  refreshRows();
+}
+
+let soloId: string | null = null;
+
+/** Updates the parts of each row that change without rebuilding the list. */
+function refreshRows(): void {
+  for (const src of sources) {
+    if (!src.row) continue;
+    const silent = soloId ? soloId !== src.id : src.muted;
+    src.row.root.classList.toggle('focused', src.id === focusedId);
+    src.row.root.classList.toggle('silent', silent);
+    src.row.mute.classList.toggle('active', src.muted);
+    src.row.mute.setAttribute('aria-pressed', String(src.muted));
+    src.row.solo.classList.toggle('active', soloId === src.id);
+    src.row.solo.setAttribute('aria-pressed', String(soloId === src.id));
+    src.row.note.textContent = src.note;
   }
 }
 
-for (const sc of SCENARIOS) {
-  const b = document.createElement('button');
-  b.textContent = sc.name;
-  b.addEventListener('click', () => applyScenario(sc, b));
-  $('scenarios').append(b);
+function focus(id: string): void {
+  focusedId = id;
+  const src = focused();
+  // Sliders edit the simulator only. For a live cluster they just display.
+  document.body.classList.toggle('live', src.kind === 'live');
+  showState(src.state);
+  $('focus-name').textContent = src.kind === 'live' ? src.name : 'health heard';
+  bins = null;
+  refreshRows();
 }
 
-const EVENT_LABELS: Record<EventType, string> = {
-  podRestart: 'Pod restart',
-  deployment: 'Deployment',
-  scaleUp: 'Scale up',
-  scaleDown: 'Scale down',
-  nodeFailure: 'Node failure',
-  deploymentFailed: 'Deployment failed',
-};
+// ---- live clusters ----------------------------------------------------
 
-function fire(type: EventType): void {
-  if (!engine?.isRunning) {
-    $('event-note').textContent = 'Start the sound first.';
-    return;
-  }
-  const played = engine.trigger(type);
-  $('event-note').textContent = played
-    ? `Played: ${EVENT_LABELS[type]}.`
-    : `Held back: ${EVENT_LABELS[type]} (too soon after the last one). ${engine.suppressedEvents} held back so far.`;
-}
-
-for (const type of Object.keys(EVENT_LABELS) as EventType[]) {
-  const b = document.createElement('button');
-  b.textContent = EVENT_LABELS[type];
-  b.addEventListener('click', () => fire(type));
-  $('events').append(b);
-}
-
-// ---- live cluster -----------------------------------------------------
-
-let disconnect: (() => void) | null = null;
 const liveButton = $<HTMLButtonElement>('live-connect');
 const liveStatus = $('live-status');
 const contextSelect = $<HTMLSelectElement>('live-context');
-const SIMULATOR_NOTE = isDesktop
-  ? 'Simulator. Pick a cluster and connect to hear it.'
-  : 'Simulator. Run thrum-collector and connect to hear a real cluster.';
-let trayHealth = -1;
-let lastUpdate: LiveUpdate | null = null;
+let trayShown = '';
 
 const ANOMALY_LABELS: Record<string, string> = {
   cpu: 'CPU',
@@ -277,32 +364,34 @@ function describe(u: LiveUpdate): string {
   const unusual = Object.keys(u.anomaly?.signals ?? {});
   if (unusual.length) parts.push(`unusual ${unusual.map((n) => ANOMALY_LABELS[n] ?? n).join(' and ')}`);
   else if (u.anomaly?.learning) parts.push('still learning what is normal');
-  return `Live: ${u.cluster || 'cluster'}. ${parts.join(', ')}.`;
+  return `${parts.join(', ')}.`;
 }
 
-function stopLive(): void {
-  disconnect?.();
-  disconnect = null;
-  lastUpdate = null;
-  document.body.classList.remove('live');
-  liveButton.textContent = 'Connect to cluster';
-  liveStatus.textContent = SIMULATOR_NOTE;
-  if (isDesktop) {
-    void stopCollector();
-    void setTray(null, null);
-    trayHealth = -1;
+/** Shows the worst live cluster beside the tray icon. */
+function updateTray(): void {
+  if (!isDesktop) return;
+  const live = liveSources();
+  if (live.length === 0) {
+    if (trayShown !== '') void setTray(null, null);
+    trayShown = '';
+    return;
   }
-  autoHealth = true;
-  $<HTMLInputElement>('auto-health').checked = true;
-  changed();
+  const worst = live.reduce((a, b) => (b.state.health < a.state.health ? b : a));
+  const key = `${worst.name}:${Math.round(worst.state.health)}`;
+  if (key !== trayShown) {
+    trayShown = key;
+    void setTray(Math.round(worst.state.health), worst.name);
+  }
 }
 
 /** Where to connect: the bundled collector on desktop, a typed address in a browser. */
-async function liveTarget(): Promise<{ base: string; token: string }> {
+async function liveTarget(): Promise<{ id: string; base: string; token: string; context?: string }> {
   if (isDesktop) {
-    liveStatus.textContent = 'Connecting to the cluster…';
-    const conn = await startCollector(contextSelect.value);
-    return { base: conn.url, token: conn.token };
+    const context = contextSelect.value;
+    if (sources.some((s) => s.id === context)) throw new Error(`${context} is already connected.`);
+    liveStatus.textContent = `Connecting to ${context}…`;
+    const conn = await startCollector(context);
+    return { id: context, base: conn.url, token: conn.token, context };
   }
   let base: string;
   try {
@@ -310,66 +399,101 @@ async function liveTarget(): Promise<{ base: string; token: string }> {
   } catch {
     throw new Error('That address is not a valid URL.');
   }
-  return { base, token: $<HTMLInputElement>('live-token').value };
+  if (sources.some((s) => s.id === base)) throw new Error('That collector is already connected.');
+  return { id: base, base, token: $<HTMLInputElement>('live-token').value };
 }
 
 liveButton.addEventListener('click', async () => {
-  if (disconnect) return stopLive();
-  if (stormTimer) clearInterval(stormTimer);
-  stormTimer = null;
-  let base: string;
-  let token: string;
+  let target: Awaited<ReturnType<typeof liveTarget>>;
   liveButton.disabled = true;
   try {
-    ({ base, token } = await liveTarget());
+    target = await liveTarget();
   } catch (err) {
     liveStatus.textContent = err instanceof Error ? err.message : `Could not connect: ${String(err)}`;
     return;
   } finally {
     liveButton.disabled = false;
   }
-  document.body.classList.add('live');
-  liveButton.textContent = 'Disconnect';
-  disconnect = connectLive(base, token, {
+  liveStatus.textContent = '';
+
+  const first = liveSources().length === 0;
+  const src: Source = {
+    id: target.id,
+    name: target.context ?? new URL(target.base).host,
+    kind: 'live',
+    state: healthyState(),
+    // The simulator keeps its own identity, so live clusters count from 0.
+    identity: identityFor(liveSources().length),
+    level: 1,
+    muted: false,
+    engine: null,
+    note: 'Connecting…',
+    context: target.context,
+  };
+  let named = false;
+  src.close = connectLive(target.base, target.token, {
     onStatus(status) {
-      if (status === 'connected' && lastUpdate) liveStatus.textContent = describe(lastUpdate);
-      else if (status !== 'connected')
-        liveStatus.textContent =
-          status === 'connecting' ? 'Connecting…' : 'Cannot reach the collector. Retrying…';
+      if (status === 'reconnecting') src.note = 'Cannot reach the collector. Retrying…';
+      refreshRows();
     },
     onUpdate(u) {
-      lastUpdate = u;
-      Object.assign(state.load, u.state.load);
-      Object.assign(state.conditions, u.state.conditions);
-      state.health = u.state.health;
-      state.anomaly = u.state.anomaly ?? 0;
-      anomalySlider.set(state.anomaly);
-      for (const k of LOAD_KEYS) sliders[k]!.set(state.load[k]);
-      for (const k of CONDITION_KEYS) sliders[k]!.set(state.conditions[k]);
-      healthSlider.set(state.health);
-      autoHealth = false;
-      $<HTMLInputElement>('auto-health').checked = false;
-      liveStatus.textContent = describe(u);
-      if (isDesktop && Math.round(u.state.health) !== trayHealth) {
-        trayHealth = Math.round(u.state.health);
-        void setTray(trayHealth, u.cluster);
+      if (!named && u.cluster && !target.context) {
+        named = true;
+        src.name = u.cluster;
+        renderSources();
+        if (focusedId === src.id) $('focus-name').textContent = src.name;
       }
-      push();
+      src.state = u.state;
+      src.note = describe(u);
+      src.engine?.setState(src.state);
+      if (focusedId === src.id) showState(src.state);
+      refreshRows();
+      updateTray();
     },
     onEvent(type, name) {
-      if (!engine?.isRunning) return;
-      const played = engine.trigger(type);
-      $('event-note').textContent = `${played ? 'Played' : 'Held back'}: ${EVENT_LABELS[type]}${name ? ` (${name})` : ''}.`;
+      if (!mixer?.isRunning || !src.engine) return;
+      const played = src.engine.trigger(type);
+      $('event-note').textContent =
+        `${played ? 'Played' : 'Held back'}: ${EVENT_LABELS[type]} on ${src.name}${name ? ` (${name})` : ''}.`;
     },
   });
+  sources.push(src);
+  await attach(src);
+
+  if (first) {
+    // Real clusters take over. The simulator stays, muted, for comparison.
+    if (stormTimer) clearInterval(stormTimer);
+    stormTimer = null;
+    simulator.muted = true;
+    mixer?.setMuted(SIM_ID, true);
+  }
+  renderSources();
+  focus(src.id);
 });
 
+async function disconnect(src: Source): Promise<void> {
+  src.close?.();
+  sources.splice(sources.indexOf(src), 1);
+  if (soloId === src.id) {
+    soloId = null;
+    mixer?.setSolo(null);
+  }
+  if (isDesktop && src.context !== undefined) void stopCollector(src.context);
+  if (liveSources().length === 0) {
+    simulator.muted = false;
+    mixer?.setMuted(SIM_ID, false);
+  }
+  renderSources();
+  if (focusedId === src.id) focus(liveSources()[0]?.id ?? SIM_ID);
+  updateTray();
+  if (src.engine) await mixer?.remove(src.id);
+}
+
 if (isDesktop) {
-  // The desktop app runs its own collector, so there is no address to type.
+  // The desktop app runs its own collectors, so there is no address to type.
   $('live-url').hidden = true;
   $('live-token').hidden = true;
   contextSelect.hidden = false;
-  liveStatus.textContent = SIMULATOR_NOTE;
   listContexts()
     .then(({ current, contexts }) => {
       for (const name of contexts) {
@@ -389,6 +513,100 @@ if (isDesktop) {
       liveStatus.textContent = `Could not read your kubeconfig: ${String(err)}`;
     });
   void onTrayToggleSound(() => $<HTMLButtonElement>('power').click());
+} else {
+  liveStatus.textContent = 'Run thrum-collector and connect to hear a real cluster. You can connect several.';
+}
+
+// ---- listening settings ----------------------------------------------
+
+slider($('listening'), 'Volume', { ...unit, value: settings.volume }, (v) => {
+  settings.volume = v;
+  mixer?.setVolume(v);
+});
+slider(
+  $('listening'),
+  'Sensitivity',
+  { min: 0.5, max: 2, step: 0.05, value: 1, format: (v) => `${v.toFixed(2)}x` },
+  (v) => {
+    settings.sensitivity = v;
+    eachEngine((e) => e.setSensitivity(v));
+  },
+);
+slider(
+  $('listening'),
+  'Response time',
+  { min: 0.1, max: 3, step: 0.05, value: 1, format: (v) => `${v.toFixed(2)}x` },
+  (v) => {
+    settings.response = v;
+    eachEngine((e) => e.setResponseScale(v));
+  },
+);
+slider(
+  $('listening'),
+  'Event spacing',
+  { min: 0.5, max: 10, step: 0.5, value: 1.5, format: (v) => `${v.toFixed(1)}s` },
+  (v) => {
+    settings.eventGap = v;
+    eachEngine((e) => e.setEventIntervals({ minInterval: v, minIntervalPerType: Math.max(v, 4) }));
+  },
+);
+
+// ---- scenarios and events --------------------------------------------
+
+function applyScenario(sc: Scenario, chosen: HTMLButtonElement): void {
+  const base = healthyState();
+  Object.assign(sim.load, base.load, sc.load);
+  Object.assign(sim.conditions, base.conditions, sc.conditions);
+  sim.anomaly = sc.anomaly ?? 0;
+  autoHealth = true;
+  $<HTMLInputElement>('auto-health').checked = true;
+  simChanged();
+  if (focusedId === SIM_ID) showState(sim);
+  $('scenario-note').textContent = sc.note;
+  for (const b of $('scenarios').querySelectorAll('button')) b.classList.toggle('active', b === chosen);
+
+  if (stormTimer) clearInterval(stormTimer);
+  stormTimer = null;
+  if (sc.repeatEvent) {
+    const ev = sc.repeatEvent;
+    // Fired far more often than the engine will play it, to show rate limiting.
+    stormTimer = setInterval(() => fire(ev, simulator), 400);
+  }
+}
+
+for (const sc of SCENARIOS) {
+  const b = document.createElement('button');
+  b.textContent = sc.name;
+  b.addEventListener('click', () => applyScenario(sc, b));
+  $('scenarios').append(b);
+}
+
+const EVENT_LABELS: Record<EventType, string> = {
+  podRestart: 'Pod restart',
+  deployment: 'Deployment',
+  scaleUp: 'Scale up',
+  scaleDown: 'Scale down',
+  nodeFailure: 'Node failure',
+  deploymentFailed: 'Deployment failed',
+};
+
+function fire(type: EventType, src: Source): void {
+  if (!mixer?.isRunning || !src.engine) {
+    $('event-note').textContent = 'Start the sound first.';
+    return;
+  }
+  const played = src.engine.trigger(type);
+  $('event-note').textContent = played
+    ? `Played: ${EVENT_LABELS[type]}.`
+    : `Held back: ${EVENT_LABELS[type]} (too soon after the last one). ${src.engine.suppressedEvents} held back so far.`;
+}
+
+for (const type of Object.keys(EVENT_LABELS) as EventType[]) {
+  const b = document.createElement('button');
+  b.textContent = EVENT_LABELS[type];
+  // Event buttons play in the voice of whichever cluster is being looked at.
+  b.addEventListener('click', () => fire(type, focused()));
+  $('events').append(b);
 }
 
 // ---- power ------------------------------------------------------------
@@ -397,24 +615,18 @@ const power = $<HTMLButtonElement>('power');
 power.addEventListener('click', async () => {
   power.disabled = true;
   try {
-    if (!engine) {
-      engine = await SoundscapeEngine.create({
-        profile: settings.profile,
-        volume: settings.volume,
-        initialState: state,
-        mapping: { sensitivity: settings.sensitivity },
-        events: { minInterval: settings.eventGap, minIntervalPerType: Math.max(settings.eventGap, 4) },
-      });
-      engine.setResponseScale(settings.response);
-      window.thrum.engine = engine;
+    if (!mixer) {
+      mixer = new SoundscapeMixer({ volume: settings.volume });
+      for (const src of sources) await attach(src);
+      mixer.setSolo(soloId);
     }
-    if (engine.isRunning) engine.stop();
-    else await engine.start();
-    power.textContent = engine.isRunning ? 'Stop sound' : 'Start sound';
-    power.setAttribute('aria-pressed', String(engine.isRunning));
+    if (mixer.isRunning) mixer.stop();
+    else await mixer.start();
+    power.textContent = mixer.isRunning ? 'Stop sound' : 'Start sound';
+    power.setAttribute('aria-pressed', String(mixer.isRunning));
   } catch (err) {
     console.error(err);
-    $('scenario-note').textContent = `Could not start audio: ${String(err)}`;
+    liveStatus.textContent = `Could not start audio: ${String(err)}`;
   } finally {
     power.disabled = false;
   }
@@ -430,24 +642,34 @@ let bins: Uint8Array<ArrayBuffer> | null = null;
 
 function draw(): void {
   requestAnimationFrame(draw);
-  const heard = engine?.heardState ?? state;
-  const hue = Math.round((heard.health / 100) * 165); // red at 0, teal at 100
+
+  // Every row shows what is being heard for that cluster, after smoothing.
+  for (const src of sources) {
+    if (!src.row) continue;
+    const h = (src.engine?.heardState ?? src.state).health;
+    src.row.health.textContent = String(Math.round(h));
+    src.row.root.style.setProperty('--hue', String(hueFor(h)));
+  }
+
+  const src = focused();
+  const heard = src.engine?.heardState ?? src.state;
+  const hue = hueFor(heard.health);
   document.documentElement.style.setProperty('--health-hue', String(hue));
   healthValue.textContent = String(Math.round(heard.health));
 
   const w = canvas.width;
   const h = canvas.height;
   g.clearRect(0, 0, w, h);
-  if (!engine?.isRunning) {
+  if (!mixer?.isRunning || !src.engine) {
     orb.style.setProperty('--pulse', '1');
     return;
   }
-  const an = engine.analyser;
+  const an = src.engine.analyser;
   bins ??= new Uint8Array(an.frequencyBinCount);
   an.getByteFrequencyData(bins);
 
   // Log-frequency spectrum, 30 Hz to 16 kHz.
-  const nyquist = engine.context.sampleRate / 2;
+  const nyquist = src.engine.context.sampleRate / 2;
   const lo = Math.log(30);
   const hi = Math.log(16000);
   g.beginPath();
@@ -469,4 +691,7 @@ function draw(): void {
   g.stroke();
   orb.style.setProperty('--pulse', (0.94 + 0.12 * Math.min(1, energy / (w / 3))).toFixed(3));
 }
+
+renderSources();
+focus(SIM_ID);
 draw();

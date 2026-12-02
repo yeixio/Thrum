@@ -11,7 +11,7 @@ cd collector
 go run ./cmd/thrum-collector            # uses your current kubeconfig context
 ```
 
-Then start the app (`npm run dev` in the repository root) and press **Connect to cluster**.
+Then start the app (`npm run dev` in the repository root) and press **Connect a cluster**.
 
 | Flag | Meaning |
 |---|---|

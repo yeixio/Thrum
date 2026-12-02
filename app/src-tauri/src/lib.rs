@@ -4,6 +4,7 @@
 //! what a browser cannot do: it runs the bundled collector, lists
 //! kubeconfig contexts, and keeps Thrum alive in the system tray.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -19,16 +20,26 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 const TRAY_ID: &str = "main";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The running collector process, if any.
+/// The running collector processes, one per kubeconfig context.
 #[derive(Default)]
-struct Collector(Mutex<Option<Child>>);
+struct Collectors(Mutex<HashMap<String, Child>>);
 
-impl Collector {
-    fn stop(&self) {
-        if let Some(mut child) = self.0.lock().unwrap().take() {
-            let _ = child.kill();
-            let _ = child.wait();
+fn end(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+impl Collectors {
+    fn stop(&self, context: &str) {
+        let child = self.0.lock().unwrap().remove(context);
+        if let Some(child) = child {
+            end(child);
         }
+    }
+
+    fn stop_all(&self) {
+        let children: Vec<Child> = self.0.lock().unwrap().drain().map(|(_, c)| c).collect();
+        children.into_iter().for_each(end);
     }
 }
 
@@ -100,9 +111,10 @@ fn list_contexts() -> Result<serde_json::Value, String> {
 #[tauri::command(async)]
 fn start_collector(
     context: Option<String>,
-    collector: State<'_, Collector>,
+    collectors: State<'_, Collectors>,
 ) -> Result<Connection, String> {
-    collector.stop();
+    let key = context.clone().unwrap_or_default();
+    collectors.stop(&key);
 
     let port = free_port()?;
     let token = random_token()?;
@@ -161,7 +173,7 @@ fn start_collector(
         std::thread::sleep(Duration::from_millis(150));
     }
 
-    *collector.0.lock().unwrap() = Some(child);
+    collectors.0.lock().unwrap().insert(key, child);
     Ok(Connection {
         url: format!("http://127.0.0.1:{port}"),
         token,
@@ -169,8 +181,12 @@ fn start_collector(
 }
 
 #[tauri::command]
-fn stop_collector(collector: State<'_, Collector>) {
-    collector.stop();
+fn stop_collector(context: Option<String>, collectors: State<'_, Collectors>) {
+    // One context, or all of them when none is given.
+    match context {
+        Some(ctx) => collectors.stop(&ctx),
+        None => collectors.stop_all(),
+    }
 }
 
 /// Shows the current health next to the tray icon.
@@ -238,7 +254,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn run() {
     let app = tauri::Builder::default()
-        .manage(Collector::default())
+        .manage(Collectors::default())
         .invoke_handler(tauri::generate_handler![
             list_contexts,
             start_collector,
@@ -261,7 +277,7 @@ pub fn run() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            app.state::<Collector>().stop();
+            app.state::<Collectors>().stop_all();
         }
     });
 }
