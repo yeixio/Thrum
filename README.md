@@ -59,11 +59,11 @@ cd collector
 go run ./cmd/thrum-collector
 ```
 
-Then press **Connect to cluster** in the app. The collector only ever reads from your cluster, and serves on localhost only by default. See [collector/README.md](collector/README.md) for options, the health model, and a fake cluster you can use if you don't have one handy.
+Then press **Connect a cluster** in the app. You can connect several collectors, one per cluster. The collector only ever reads from your cluster, and serves on localhost only by default. See [collector/README.md](collector/README.md) for options, the health model, and a fake cluster you can use if you don't have one handy.
 
 ### Run the desktop app
 
-The desktop app bundles the collector, lists your kubeconfig contexts in a picker, and keeps playing from the system tray when you close the window. The tray shows the current health score.
+The desktop app bundles the collector, lists your kubeconfig contexts in a picker (connect as many as you want to hear), and keeps playing from the system tray when you close the window. The tray shows the health score of the least healthy cluster.
 
 You need Node.js, Go and [Rust](https://rustup.rs/), plus the [Tauri system libraries](https://tauri.app/start/prerequisites/) on Linux.
 
@@ -101,6 +101,10 @@ Each signal has its own voice:
 | Unusual behavior (anomaly) | Pitch and filter drift, faint beating. No dissonance |
 
 State changes are smoothed with hysteresis and separate attack and decay times, so a brief spike barely registers and recovery settles slowly.
+
+### Several clusters at once
+
+Connect as many clusters as you like. Each one gets its own sound identity: a home pitch (the pitches are a fifth, a third or an octave apart, so healthy clusters sound like one chord) and a noise profile of its own, which you can change. A cluster in trouble pulls its own voice out of tune, so you can tell which one it is without looking. Every cluster has a level, a mute and a solo, and the tray shows whichever cluster is least healthy.
 
 ## Architecture
 
