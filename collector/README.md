@@ -21,7 +21,8 @@ Then start the app (`npm run dev` in the repository root) and press **Connect to
 | `--exclude-namespaces` | Comma-separated namespaces to ignore. |
 | `--listen` | Address to serve on. Default `127.0.0.1:7878`. |
 | `--interval` | How often to publish. Default `2s`. |
-| `--config` | YAML file, see [`thrum.example.yaml`](thrum.example.yaml). |
+| `--prometheus-url` | Prometheus address, for network and disk activity. |
+| `--config` | YAML file, see [`thrum.example.yaml`](thrum.example.yaml). Without it, `thrum/collector.yaml` in your user config directory is loaded if it exists. |
 | `--once` | Print the current state as JSON and exit. |
 
 ### No cluster handy?
@@ -30,8 +31,11 @@ A stand-in API server ships with the repository:
 
 ```sh
 go run ./hack/fakeapi --scenario failing &     # healthy, busy or failing
-go run ./cmd/thrum-collector --kubeconfig /tmp/thrum-fake.kubeconfig
+go run ./cmd/thrum-collector --kubeconfig /tmp/thrum-fake.kubeconfig \
+    --prometheus-url http://127.0.0.1:7879
 ```
+
+The fake server also answers as a stand-in Prometheus on the same address.
 
 ## What it reads
 
@@ -39,7 +43,22 @@ Nodes, pods and deployments (list and watch), node usage from the Metrics API if
 
 Clusters without metrics-server work. CPU and memory are then reported as unavailable, and health is unaffected.
 
-Network and disk activity need Prometheus, which is planned for a later phase. Until then they are reported as 0.
+### Prometheus (optional)
+
+The Kubernetes API does not say how much network or disk activity there is. Point the collector at a Prometheus server to add them to the sound:
+
+```sh
+go run ./cmd/thrum-collector --prometheus-url http://localhost:9090
+```
+
+If Prometheus runs inside the cluster, forward it first, for example `kubectl -n monitoring port-forward svc/prometheus-operated 9090`.
+
+- The default queries use node_exporter metrics. Every query can be replaced in the config file, as long as it returns a single number.
+- Throughput is scaled against the busiest level seen so far, which fades with a one hour half-life, so the sound adapts to clusters of any size. Set a fixed "fully busy" level in the config if you prefer.
+- On clusters without metrics-server, Prometheus also supplies CPU and memory.
+- Thrum only runs instant queries. If Prometheus stops answering, network and disk go silent and health is unaffected.
+
+For the desktop app, put these settings in `thrum/collector.yaml` in your user config directory (see the top of [`thrum.example.yaml`](thrum.example.yaml)).
 
 ## The health model
 

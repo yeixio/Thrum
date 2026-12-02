@@ -1,5 +1,11 @@
 # Example configuration for thrum-collector. Every field is optional.
 # Use it with: thrum-collector --config thrum.yaml
+#
+# Without --config, the collector (and so the desktop app) loads
+# thrum/collector.yaml from your user config directory if it exists:
+#   Linux    ~/.config/thrum/collector.yaml
+#   macOS    ~/Library/Application Support/thrum/collector.yaml
+#   Windows  %AppData%\thrum\collector.yaml
 
 listen: 127.0.0.1:7878
 interval: 2s
@@ -28,3 +34,19 @@ health:
   # they are fully severe.
   apiLatencyOkMs: 250
   apiLatencyBadMs: 2500
+
+# Optional. Adds network and disk activity to the sound, and CPU and memory
+# on clusters without metrics-server. Needs node_exporter metrics unless
+# you replace the queries. Thrum only runs instant queries.
+prometheus:
+  url: ""                 # for example http://localhost:9090
+  bearerTokenFile: ""
+  # Each query must return a single number. Leave empty for the defaults.
+  networkQuery: ""        # bytes per second
+  diskQuery: ""           # bytes per second
+  cpuQuery: ""            # fraction in use, 0 to 1
+  memoryQuery: ""         # fraction in use, 0 to 1
+  # The throughput that counts as fully busy. 0 learns it from the busiest
+  # level seen so far.
+  networkFullBytesPerSecond: 0
+  diskFullBytesPerSecond: 0

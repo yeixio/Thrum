@@ -2,7 +2,10 @@
 // live mode without a cluster:
 //
 //	go run ./hack/fakeapi --scenario failing &
-//	go run ./cmd/thrum-collector --kubeconfig /tmp/thrum-fake.kubeconfig
+//	go run ./cmd/thrum-collector --kubeconfig /tmp/thrum-fake.kubeconfig \
+//	    --prometheus-url http://127.0.0.1:7879
+//
+// The same address also answers as a stand-in Prometheus.
 package main
 
 import (

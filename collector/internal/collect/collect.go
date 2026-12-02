@@ -19,6 +19,7 @@ import (
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 
 	"github.com/yeixio/thrum/collector/internal/health"
+	"github.com/yeixio/thrum/collector/internal/prom"
 )
 
 // EventType names match the sound engine's event signatures.
@@ -54,8 +55,46 @@ type Options struct {
 	FailedWindow time.Duration
 	// Probe measures an API server round trip. Nil disables the measurement.
 	Probe func(ctx context.Context) (time.Duration, error)
+	// Prometheus, when set, supplies network and disk activity, and CPU
+	// and memory on clusters without metrics-server.
+	Prometheus *PrometheusSource
 	// Now is injectable for tests.
 	Now func() time.Time
+}
+
+// Querier runs a Prometheus instant query that yields one number.
+type Querier interface {
+	Query(ctx context.Context, query string) (float64, error)
+}
+
+// PrometheusSource says what to ask Prometheus and how to scale the answers.
+type PrometheusSource struct {
+	Client  Querier
+	Config  prom.Config
+	Network *prom.Scaler
+	Disk    *prom.Scaler
+}
+
+// NewPrometheusSource wires a client to the configured queries and scales.
+func NewPrometheusSource(client Querier, cfg prom.Config) *PrometheusSource {
+	cfg = cfg.WithDefaults()
+	return &PrometheusSource{
+		Client:  client,
+		Config:  cfg,
+		Network: prom.NewScaler(cfg.NetworkFullBytesPerSecond),
+		Disk:    prom.NewScaler(cfg.DiskFullBytesPerSecond),
+	}
+}
+
+// promReading is the last answer from Prometheus, reused between polls.
+type promReading struct {
+	ok           bool
+	network      float64
+	disk         float64
+	networkLoad  float64
+	diskLoad     float64
+	cpu, memory  float64
+	hasFractions bool
 }
 
 // Collector holds informer caches for nodes, pods and deployments.
@@ -79,6 +118,9 @@ type Collector struct {
 	metricsOK   bool
 	cpuUse      float64
 	memUse      float64
+	promNext    time.Time
+	promLast    promReading
+	promErr     string
 }
 
 // New builds a collector. metrics may be nil when the Metrics API is not wanted.
@@ -395,6 +437,7 @@ func (c *Collector) Snapshot(ctx context.Context) (health.Snapshot, error) {
 	}
 
 	c.readMetrics(ctx, now, &s)
+	c.readPrometheus(ctx, now, &s)
 
 	s.APIReachable = true
 	if c.opts.Probe != nil {
@@ -436,4 +479,57 @@ func (c *Collector) readMetrics(ctx context.Context, now time.Time, s *health.Sn
 	// metrics-server itself only refreshes every 15 seconds or so.
 	c.metricsNext = now.Add(10 * time.Second)
 	s.MetricsAvailable, s.CPUUsage, s.MemoryUsage = c.metricsOK, c.cpuUse, c.memUse
+}
+
+// readPrometheus polls Prometheus at most every 15 seconds, which is as
+// often as a typical scrape interval makes worthwhile. A failure never
+// affects health: the cluster just loses its network and disk voice until
+// Prometheus answers again.
+func (c *Collector) readPrometheus(ctx context.Context, now time.Time, s *health.Snapshot) {
+	src := c.opts.Prometheus
+	if src == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !now.Before(c.promNext) {
+		c.promNext = now.Add(15 * time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+
+		var r promReading
+		network, errN := src.Client.Query(ctx, src.Config.NetworkQuery)
+		disk, errD := src.Client.Query(ctx, src.Config.DiskQuery)
+		// Either one is enough to be useful. A cluster may export
+		// network counters but no disk counters, or the reverse.
+		if errN == nil {
+			r.ok, r.network, r.networkLoad = true, network, src.Network.Scale(network, now)
+		}
+		if errD == nil {
+			r.ok, r.disk, r.diskLoad = true, disk, src.Disk.Scale(disk, now)
+		}
+		cpu, errC := src.Client.Query(ctx, src.Config.CPUQuery)
+		mem, errM := src.Client.Query(ctx, src.Config.MemoryQuery)
+		if errC == nil && errM == nil {
+			r.ok, r.cpu, r.memory, r.hasFractions = true, cpu, mem, true
+		}
+		c.promLast = r
+		c.promErr = ""
+		if !r.ok {
+			c.promErr = errN.Error()
+		}
+	}
+	r := c.promLast
+	s.PrometheusAvailable = r.ok
+	s.NetworkBytesPerSec, s.DiskBytesPerSec = r.network, r.disk
+	s.NetworkLoad, s.DiskLoad = r.networkLoad, r.diskLoad
+	s.CPUFraction, s.MemoryFraction, s.HasUsageFractions = r.cpu, r.memory, r.hasFractions
+}
+
+// PrometheusError returns why the last Prometheus poll produced nothing,
+// or "" if it worked or Prometheus is not configured.
+func (c *Collector) PrometheusError() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.promErr
 }

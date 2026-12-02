@@ -42,8 +42,10 @@ func TestCollectorEndToEnd(t *testing.T) {
 		// A collector that cannot sync would otherwise hang the whole suite.
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, bin, "--kubeconfig", kubeconfig, "--once")
-		cmd.Env = append(os.Environ(), "KUBECONFIG=")
+		cmd := exec.CommandContext(ctx, bin, "--kubeconfig", kubeconfig, "--prometheus-url", api.URL, "--once")
+		// Point the config directory somewhere empty so a developer's own
+		// collector.yaml cannot change the result.
+		cmd.Env = append(os.Environ(), "KUBECONFIG=", "XDG_CONFIG_HOME="+dir, "HOME="+dir, "AppData="+dir)
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("%s: %v", scenario, err)
@@ -82,9 +84,19 @@ func TestCollectorEndToEnd(t *testing.T) {
 		t.Errorf("healthy load: %+v", healthy.State.Load)
 	}
 
+	if !healthy.Detail.PrometheusAvailable || healthy.State.Load.Network <= 0 {
+		t.Errorf("healthy: prometheus load missing: %+v %+v", healthy.Detail, healthy.State.Load)
+	}
+
 	busy := observe("busy")
 	if busy.State.Health != 100 || busy.State.Load.CPU < 0.9 {
 		t.Errorf("busy should be loud but healthy: %+v", busy.State)
+	}
+	if busy.State.Load.Network < 0.9 || busy.State.Load.Disk < 0.9 {
+		t.Errorf("busy network and disk: %+v", busy.State.Load)
+	}
+	if busy.Detail.NetworkBytesPerSec != 300<<20 {
+		t.Errorf("busy network bytes: %v", busy.Detail.NetworkBytesPerSec)
 	}
 
 	failing := observe("failing")
