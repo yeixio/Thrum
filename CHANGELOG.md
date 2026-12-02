@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Desktop app (Tauri) with a bundled collector, a kubeconfig context picker and a system tray with a health readout.
 - Optional Prometheus integration: network and disk activity, plus CPU and memory on clusters without metrics-server.
 - The collector loads `thrum/collector.yaml` from the user config directory when no `--config` is given.
+- Anomaly detection with a learned baseline, reported beside health and heard as drift.
 - Release workflow that builds installers for macOS, Linux and Windows from a version tag.
 
 ### Changed

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yeixio/thrum/collector/internal/anomaly"
 	"github.com/yeixio/thrum/collector/internal/collect"
 	"github.com/yeixio/thrum/collector/internal/health"
 )
@@ -26,6 +27,9 @@ type Payload struct {
 	Time    time.Time       `json:"time"`
 	State   health.State    `json:"state"`
 	Detail  health.Snapshot `json:"detail"`
+	// Anomaly explains State.Anomaly: which signals are unusual, and
+	// whether the baseline is still being learned.
+	Anomaly *anomaly.Result `json:"anomaly,omitempty"`
 }
 
 type message struct {

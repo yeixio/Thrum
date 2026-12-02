@@ -98,6 +98,7 @@ Each signal has its own voice:
 | Node NotReady | The whole tonal center drops and darkens |
 | API server latency | Pitch and filter drift |
 | Critical health | Slow interruptions in the base layer |
+| Unusual behavior (anomaly) | Pitch and filter drift, faint beating. No dissonance |
 
 State changes are smoothed with hysteresis and separate attack and decay times, so a brief spike barely registers and recovery settles slowly.
 

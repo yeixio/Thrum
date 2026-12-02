@@ -222,6 +222,9 @@ func TestEvents(t *testing.T) {
 	if e := next(t, c); e.Type != PodRestart || e.Name != "web-1" {
 		t.Fatalf("got %+v, want podRestart", e)
 	}
+	if s, _ := c.Snapshot(ctx); s.RestartsTotal != 1 {
+		t.Fatalf("RestartsTotal = %d, want 1", s.RestartsTotal)
+	}
 
 	d := deployment("app", "web", 5, true, false)
 	if _, err := client.AppsV1().Deployments("app").Update(ctx, d, metav1.UpdateOptions{}); err != nil {

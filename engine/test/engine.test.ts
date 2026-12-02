@@ -76,6 +76,29 @@ describe('mapping: busy is not unhealthy', () => {
   });
 });
 
+describe('mapping: unusual is not unhealthy', () => {
+  it('an anomaly adds drift but none of the failure sounds', () => {
+    const calm = mapStateToParams(healthyState(), pink);
+    const odd = mapStateToParams({ ...healthyState(), anomaly: 1 }, pink);
+    expect(odd.wobbleCents).toBeGreaterThan(calm.wobbleCents + 20);
+    expect(odd.wanderCents).toBeGreaterThan(calm.wanderCents + 500);
+    expect(odd.beatGain).toBeGreaterThan(0);
+    expect(odd.beatGain).toBeLessThan(0.3);
+    expect(odd.minorSecondGain).toBe(0);
+    expect(odd.tritoneGain).toBe(0);
+    expect(odd.interruptDepth).toBe(0);
+    expect(odd.rootRatio).toBe(1);
+    expect(odd.drive).toBe(0);
+  });
+
+  it('a state without the anomaly field behaves as anomaly 0', () => {
+    const { anomaly: _unused, ...withoutAnomaly } = healthyState();
+    expect(mapStateToParams(withoutAnomaly, pink)).toEqual(mapStateToParams(healthyState(), pink));
+    const sm = new StateSmoother();
+    expect(sm.update(withoutAnomaly, 1).anomaly).toBe(0);
+  });
+});
+
 describe('mapping: never an alarm clock', () => {
   const worst = state({
     health: 0,

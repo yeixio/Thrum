@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -24,6 +25,7 @@ import (
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 	"sigs.k8s.io/yaml"
 
+	"github.com/yeixio/thrum/collector/internal/anomaly"
 	"github.com/yeixio/thrum/collector/internal/collect"
 	"github.com/yeixio/thrum/collector/internal/health"
 	"github.com/yeixio/thrum/collector/internal/prom"
@@ -40,6 +42,65 @@ type fileConfig struct {
 	AllowOrigins      []string       `json:"allowOrigins"`
 	Health            *health.Config `json:"health"`
 	Prometheus        prom.Config    `json:"prometheus"`
+	Anomaly           anomaly.Config `json:"anomaly"`
+}
+
+// anomalySignals are the quantities whose normal range is learned.
+// Load can be unusual in either direction (traffic vanishing is as odd as
+// a spike). Restarts and API latency only matter when they rise.
+var anomalySignals = []anomaly.Signal{
+	{Name: "cpu", MinSpread: 0.04, Direction: anomaly.Both},
+	{Name: "memory", MinSpread: 0.04, Direction: anomaly.Both},
+	{Name: "network", MinSpread: 0.06, Direction: anomaly.Both},
+	{Name: "disk", MinSpread: 0.06, Direction: anomaly.Both},
+	{Name: "restarts", MinSpread: 0.5, RelSpread: 0.25, Direction: anomaly.Up},
+	{Name: "apiLatency", MinSpread: 25, RelSpread: 0.25, Direction: anomaly.Up},
+}
+
+// anomalyTracker feeds each observation to the detector.
+type anomalyTracker struct {
+	det *anomaly.Detector
+	// Recent restart totals, oldest first, for a trailing-window rate.
+	history []restartSample
+}
+
+type restartSample struct {
+	at    time.Time
+	total int64
+}
+
+// restartWindow is how far back the restart rate looks. Measuring over a
+// window keeps one ordinary restart from reading as a storm.
+const restartWindow = 5 * time.Minute
+
+// restartRate returns restarts per minute over the trailing window.
+func (a *anomalyTracker) restartRate(now time.Time, total int64) float64 {
+	a.history = append(a.history, restartSample{now, total})
+	for len(a.history) > 1 && now.Sub(a.history[1].at) >= restartWindow {
+		a.history = a.history[1:]
+	}
+	oldest := a.history[0]
+	// Until a full minute has passed, assume one, so that the first few
+	// seconds do not turn a single restart into a huge rate.
+	minutes := math.Max(1, now.Sub(oldest.at).Minutes())
+	return float64(total-oldest.total) / minutes
+}
+
+func (a *anomalyTracker) observe(now time.Time, st health.State, snap health.Snapshot) anomaly.Result {
+	values := map[string]float64{}
+	// Only feed signals that were actually measured, so that a missing
+	// source is not mistaken for a drop to zero.
+	if snap.MetricsAvailable || (snap.PrometheusAvailable && snap.HasUsageFractions) {
+		values["cpu"], values["memory"] = st.Load.CPU, st.Load.Memory
+	}
+	if snap.PrometheusAvailable {
+		values["network"], values["disk"] = st.Load.Network, st.Load.Disk
+	}
+	if snap.APIReachable {
+		values["apiLatency"] = snap.APILatencyMS
+	}
+	values["restarts"] = a.restartRate(now, snap.RestartsTotal)
+	return a.det.Observe(now, values)
 }
 
 func main() {
@@ -169,12 +230,23 @@ func run() error {
 		return errors.New("could not sync with the cluster")
 	}
 
+	var tracker *anomalyTracker
+	if !cfg.Anomaly.Disabled {
+		tracker = &anomalyTracker{det: anomaly.New(cfg.Anomaly, anomalySignals)}
+	}
 	observe := func() (server.Payload, error) {
 		snap, err := col.Snapshot(ctx)
 		if err != nil {
 			return server.Payload{}, err
 		}
-		return server.Payload{Cluster: clusterName, Time: time.Now().UTC(), State: health.Evaluate(snap, hcfg), Detail: snap}, nil
+		now := time.Now()
+		p := server.Payload{Cluster: clusterName, Time: now.UTC(), State: health.Evaluate(snap, hcfg), Detail: snap}
+		if tracker != nil {
+			res := tracker.observe(now, p.State, snap)
+			p.State.Anomaly = res.Score
+			p.Anomaly = &res
+		}
+		return p, nil
 	}
 
 	if *once {

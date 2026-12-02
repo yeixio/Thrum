@@ -121,6 +121,7 @@ type Collector struct {
 	promNext    time.Time
 	promLast    promReading
 	promErr     string
+	restarts    int64
 }
 
 // New builds a collector. metrics may be nil when the Metrics API is not wanted.
@@ -288,7 +289,12 @@ func (c *Collector) onNodeUpdate(oldObj, newObj any) {
 func (c *Collector) onPodUpdate(oldObj, newObj any) {
 	o, ok1 := oldObj.(*corev1.Pod)
 	n, ok2 := newObj.(*corev1.Pod)
-	if ok1 && ok2 && restarts(n) > restarts(o) {
+	if ok1 && ok2 && restarts(n) > restarts(o) && !c.exclude[n.Namespace] {
+		c.mu.Lock()
+		if c.synced {
+			c.restarts += int64(restarts(n) - restarts(o))
+		}
+		c.mu.Unlock()
 		c.emit(PodRestart, n.Namespace, n.Name)
 	}
 }
@@ -435,6 +441,10 @@ func (c *Collector) Snapshot(ctx context.Context) (health.Snapshot, error) {
 			s.DeploymentsUnavailable++
 		}
 	}
+
+	c.mu.Lock()
+	s.RestartsTotal = c.restarts
+	c.mu.Unlock()
 
 	c.readMetrics(ctx, now, &s)
 	c.readPrometheus(ctx, now, &s)

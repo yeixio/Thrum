@@ -50,3 +50,14 @@ prometheus:
   # level seen so far.
   networkFullBytesPerSecond: 0
   diskFullBytesPerSecond: 0
+
+# Anomaly detection learns what is normal for this cluster (CPU, memory,
+# network, disk, restart rate, API latency) and reports when it behaves
+# unlike itself. It is heard as drift and instability, and it never changes
+# the health score. The baseline is kept in memory and relearned on restart.
+anomaly:
+  disabled: false
+  learnFor: 10m     # observe this long before reporting anything
+  window: 30m       # roughly how far back "normal" looks
+  threshold: 3      # standard deviations where it starts to count
+  full: 6           # standard deviations that count as fully anomalous

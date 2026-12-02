@@ -5,6 +5,8 @@ export interface Scenario {
   note: string;
   load?: Partial<LoadState>;
   conditions?: Partial<ConditionState>;
+  /** How unusual the behavior is, 0..1. */
+  anomaly?: number;
   /** Fired repeatedly while the scenario is active. */
   repeatEvent?: EventType;
 }
@@ -37,6 +39,12 @@ export const SCENARIOS: Scenario[] = [
     name: 'Slow API server',
     note: 'The pitch and filter start to drift. Unstable, not yet broken.',
     conditions: { apiLatency: 0.8 },
+  },
+  {
+    name: 'Unusual but healthy',
+    note: 'Nothing is broken, but the cluster is not behaving like itself. Everything drifts a little.',
+    load: { cpu: 0.75, network: 0.85 },
+    anomaly: 0.9,
   },
   {
     name: 'Node down',
