@@ -73,3 +73,47 @@ export const PROFILES = {
 
 export type ProfileName = keyof typeof PROFILES;
 export const PROFILE_NAMES = Object.keys(PROFILES) as ProfileName[];
+
+/** The safe range of every profile setting. */
+export const PROFILE_LIMITS = {
+  mix: { min: 0, max: 1 },
+  cutoff: { min: 120, max: 16000 },
+  q: { min: 0.3, max: 6 },
+  swellDepth: { min: 0, max: 0.9 },
+  swellRate: { min: 0.01, max: 0.5 },
+  wanderCents: { min: 0, max: 2400 },
+  grain: { min: 0, max: 1 },
+  bed: { min: 0, max: 1 },
+} as const;
+
+/**
+ * Turns anything (a file someone shared, an old saved setting) into a
+ * valid profile. Missing or bad values fall back to `base`, numbers are
+ * held to their safe range, and a mix that would be silent becomes pink.
+ */
+export function sanitizeProfile(input: unknown, base: Profile = PROFILES.pink): Profile {
+  const src = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+  const num = (v: unknown, fallback: number, lim: { min: number; max: number }) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.min(lim.max, Math.max(lim.min, v)) : fallback;
+  const m = (typeof src.mix === 'object' && src.mix !== null ? src.mix : {}) as Record<string, unknown>;
+  const L = PROFILE_LIMITS;
+  let mix: NoiseMix = {
+    white: num(m.white, base.mix.white, L.mix),
+    pink: num(m.pink, base.mix.pink, L.mix),
+    brown: num(m.brown, base.mix.brown, L.mix),
+    blue: num(m.blue, base.mix.blue, L.mix),
+  };
+  if (mix.white + mix.pink + mix.brown + mix.blue < 0.05) mix = { white: 0, pink: 1, brown: 0, blue: 0 };
+  const label = typeof src.label === 'string' && src.label.trim() ? src.label.trim().slice(0, 60) : 'Custom';
+  return {
+    label,
+    mix,
+    cutoff: num(src.cutoff, base.cutoff, L.cutoff),
+    q: num(src.q, base.q, L.q),
+    swellDepth: num(src.swellDepth, base.swellDepth, L.swellDepth),
+    swellRate: num(src.swellRate, base.swellRate, L.swellRate),
+    wanderCents: num(src.wanderCents, base.wanderCents, L.wanderCents),
+    grain: num(src.grain, base.grain, L.grain),
+    bed: num(src.bed, base.bed, L.bed),
+  };
+}

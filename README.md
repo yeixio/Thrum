@@ -106,6 +106,10 @@ State changes are smoothed with hysteresis and separate attack and decay times, 
 
 Connect as many clusters as you like. Each one gets its own sound identity: a home pitch (the pitches are a fifth, a third or an octave apart, so healthy clusters sound like one chord) and a noise profile of its own, which you can change. A cluster in trouble pulls its own voice out of tune, so you can tell which one it is without looking. Every cluster has a level, a mute and a solo, and the tray shows whichever cluster is least healthy.
 
+### Your own profiles
+
+If none of the eight profiles suits you, make your own under **Your profiles** in the app: mix the noise colors, set brightness, swell and drift, and hear the change as you go. Profiles can be exported and shared as a file, and that file can also replace the event sounds. See [docs/custom-profiles.md](docs/custom-profiles.md).
+
 ## Architecture
 
 ```mermaid
@@ -132,7 +136,7 @@ deploy/        Read-only RBAC for the collector. A Helm chart is planned.
 - [x] **Phase 1: Sound engine.** Procedural noise, layered mixing, smooth transitions between states, simulator UI.
 - [x] **Phase 2: Kubernetes integration.** Read kubeconfig, collect telemetry with client-go, build the health model, drive the engine live.
 - [x] **Phase 3: Desktop experience.** Tauri app, system tray, cluster selection, health visuals.
-- [ ] **Phase 4: Advanced observability.** Prometheus metrics, multiple clusters each with their own sound identity, anomaly detection, custom profiles.
+- [x] **Phase 4: Advanced observability.** Prometheus metrics, multiple clusters each with their own sound identity, anomaly detection, custom profiles.
 
 Have an idea that isn't here? [Start a discussion or open a feature request](https://github.com/yeixio/Thrum/issues/new/choose).
 

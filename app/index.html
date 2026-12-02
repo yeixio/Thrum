@@ -73,6 +73,25 @@
           <div id="listening"></div>
         </section>
       </div>
+      <section>
+        <h2>Your profiles <span class="hint">shape a sound of your own. Changes are heard at once and saved here.</span></h2>
+        <div class="source">
+          <select id="custom-pick" aria-label="Profile to edit"></select>
+          <button id="custom-new">New from current sound</button>
+          <button id="custom-export">Export</button>
+          <button id="custom-import">Import</button>
+          <button id="custom-delete">Delete</button>
+          <input id="custom-file" type="file" accept="application/json,.json" hidden />
+        </div>
+        <div id="custom-editor" hidden>
+          <label class="row"><span>Name</span><input id="custom-name" type="text" maxlength="60" /></label>
+          <div class="columns">
+            <div id="custom-mix"></div>
+            <div id="custom-shape"></div>
+          </div>
+        </div>
+        <p id="custom-note" class="note"></p>
+      </section>
     </main>
     <script type="module" src="./src/main.ts"></script>
   </body>

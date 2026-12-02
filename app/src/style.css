@@ -344,3 +344,27 @@ body.live .sim button {
     grid-column: 2 / 4;
   }
 }
+
+#custom-editor {
+  margin-top: 12px;
+}
+
+#custom-editor .columns {
+  gap: 0 24px;
+}
+
+.row input[type='text'] {
+  grid-column: 2 / 4;
+  font: inherit;
+  color: var(--text);
+  background: #0f1319;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  min-width: 0;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

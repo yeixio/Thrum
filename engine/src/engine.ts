@@ -1,7 +1,7 @@
-import { playEvent } from './events';
+import { playEvent, sanitizeSignatures, type EventSignatures } from './events';
 import { DEFAULT_MAPPING, mapStateToParams, type MappingSettings, type SynthParams } from './mapping';
 import { NOISE_PROCESSOR_NAME, noiseWorkletSource } from './noise-kernel';
-import { PROFILES, type Profile, type ProfileName } from './profiles';
+import { PROFILES, sanitizeProfile, type Profile, type ProfileName } from './profiles';
 import {
   DEFAULT_EVENT_GATE,
   DEFAULT_SMOOTHER,
@@ -15,7 +15,10 @@ import { clamp, healthyState, sanitizeState, type ClusterState, type EventType }
 export interface EngineOptions {
   /** Supply a context to share one, or an OfflineAudioContext to render. */
   context?: BaseAudioContext;
-  profile?: ProfileName;
+  /** A built-in profile by name, or a profile of your own. */
+  profile?: ProfileName | Profile;
+  /** Replaces the built-in signature of any event listed here. */
+  signatures?: EventSignatures;
   /** Master volume, 0..1. */
   volume?: number;
   /**
@@ -74,7 +77,9 @@ export class SoundscapeEngine {
   readonly context: BaseAudioContext;
   readonly analyser: AnalyserNode;
 
-  private profileName: ProfileName;
+  private profileName: ProfileName | 'custom' = 'pink';
+  private profileDef: Profile = PROFILES.pink;
+  private signatures: EventSignatures = {};
   private volume: number;
   private rootHz: number;
   private mapping: MappingSettings;
@@ -113,7 +118,8 @@ export class SoundscapeEngine {
 
   private constructor(ctx: BaseAudioContext, opts: EngineOptions) {
     this.context = ctx;
-    this.profileName = opts.profile ?? 'pink';
+    this.setProfile(opts.profile ?? 'pink');
+    this.signatures = sanitizeSignatures(opts.signatures);
     this.volume = clamp(opts.volume ?? 0.5, 0, 1);
     this.rootHz = opts.rootHz ?? 110;
     this.mapping = { ...DEFAULT_MAPPING, ...opts.mapping };
@@ -140,7 +146,7 @@ export class SoundscapeEngine {
   }
 
   private get profile(): Profile {
-    return PROFILES[this.profileName];
+    return this.profileDef;
   }
 
   // ---- graph ---------------------------------------------------------
@@ -391,16 +397,35 @@ export class SoundscapeEngine {
    */
   trigger(type: EventType): boolean {
     if (!this.gate.allow(type, this.context.currentTime)) return false;
-    playEvent(this.context, this.eventBus, type, this.rootHz * this.params.rootRatio);
+    playEvent(this.context, this.eventBus, type, this.rootHz * this.params.rootRatio, undefined, this.signatures);
     return true;
   }
 
-  setProfile(name: ProfileName): void {
-    this.profileName = name;
+  /** Switches profile: a built-in one by name, or one of your own. */
+  setProfile(profile: ProfileName | Profile): void {
+    if (typeof profile === 'string') {
+      const known = Object.hasOwn(PROFILES, profile);
+      this.profileName = known ? profile : 'pink';
+      this.profileDef = PROFILES[this.profileName as ProfileName];
+    } else {
+      this.profileName = 'custom';
+      this.profileDef = sanitizeProfile(profile);
+    }
   }
 
-  get profileKey(): ProfileName {
+  /** The built-in profile's name, or 'custom'. */
+  get profileKey(): ProfileName | 'custom' {
     return this.profileName;
+  }
+
+  /** The profile now playing, with every setting in its safe range. */
+  get currentProfile(): Profile {
+    return this.profileDef;
+  }
+
+  /** Replaces event signatures. Events not listed keep the built-in one. */
+  setEventSignatures(signatures: EventSignatures | null): void {
+    this.signatures = sanitizeSignatures(signatures);
   }
 
   get root(): number {

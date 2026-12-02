@@ -1,6 +1,6 @@
-import type { EventType } from './types';
+import { EVENT_TYPES, type EventType } from './types';
 
-interface Note {
+export interface EventNote {
   /** Frequency as a ratio of the root. */
   ratio: number;
   /** Optional ratio to glide to over the note's length. */
@@ -17,7 +17,7 @@ interface Note {
  * they always sit in tune with the bed. Benign events use consonant
  * intervals. Failures use a minor second or a tritone.
  */
-export const EVENT_SIGNATURES: Record<EventType, Note[]> = {
+export const EVENT_SIGNATURES: Record<EventType, EventNote[]> = {
   podRestart: [{ ratio: 4, glideTo: 3, at: 0, dur: 0.28, peak: 0.1 }],
   deployment: [
     { ratio: 3, at: 0, dur: 0.5, peak: 0.09 },
@@ -44,6 +44,45 @@ export const EVENT_SIGNATURES: Record<EventType, Note[]> = {
   ],
 };
 
+export type EventSignatures = Partial<Record<EventType, EventNote[]>>;
+
+const WAVES: OscillatorType[] = ['sine', 'triangle', 'square', 'sawtooth'];
+const MAX_NOTES = 8;
+
+/**
+ * Turns anything into valid event signatures. Unknown events and bad
+ * notes are dropped. Notes are held to ranges that keep a signature a
+ * short, quiet gesture: at most 8 notes, 4 seconds long, and no louder
+ * than the loudest built-in signature.
+ */
+export function sanitizeSignatures(input: unknown): EventSignatures {
+  const out: EventSignatures = {};
+  if (typeof input !== 'object' || input === null) return out;
+  const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  const hold = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  for (const type of EVENT_TYPES) {
+    const raw = (input as Record<string, unknown>)[type];
+    if (!Array.isArray(raw)) continue;
+    const notes: EventNote[] = [];
+    for (const r of raw.slice(0, MAX_NOTES)) {
+      if (typeof r !== 'object' || r === null) continue;
+      const n = r as Record<string, unknown>;
+      if (!fin(n.ratio) || n.ratio <= 0) continue;
+      const note: EventNote = {
+        ratio: hold(n.ratio, 0.25, 16),
+        at: fin(n.at) ? hold(n.at, 0, 2) : 0,
+        dur: fin(n.dur) ? hold(n.dur, 0.05, 2) : 0.4,
+        peak: fin(n.peak) ? hold(n.peak, 0, 0.3) : 0.08,
+      };
+      if (fin(n.glideTo) && n.glideTo > 0) note.glideTo = hold(n.glideTo, 0.25, 16);
+      if (typeof n.wave === 'string' && WAVES.includes(n.wave as OscillatorType)) note.wave = n.wave as OscillatorType;
+      notes.push(note);
+    }
+    if (notes.length) out[type] = notes;
+  }
+  return out;
+}
+
 /** Schedules one event signature. Every note has a soft attack and a tail. */
 export function playEvent(
   ctx: BaseAudioContext,
@@ -51,8 +90,9 @@ export function playEvent(
   type: EventType,
   rootHz: number,
   when = ctx.currentTime,
+  signatures: EventSignatures = EVENT_SIGNATURES,
 ): void {
-  for (const n of EVENT_SIGNATURES[type]) {
+  for (const n of signatures[type] ?? EVENT_SIGNATURES[type]) {
     const t0 = when + n.at;
     const osc = ctx.createOscillator();
     osc.type = n.wave ?? 'sine';
