@@ -28,6 +28,12 @@ export interface ClusterState {
   health: number;
   load: LoadState;
   conditions: ConditionState;
+  /**
+   * How unlike its usual self the cluster is behaving, 0..1. Unusual is
+   * not unhealthy, so this is separate from health. Optional: sources that
+   * do not detect anomalies can leave it out.
+   */
+  anomaly?: number;
 }
 
 export type EventType =
@@ -59,6 +65,7 @@ export const CONDITION_KEYS = [
 export function healthyState(): ClusterState {
   return {
     health: 100,
+    anomaly: 0,
     load: { cpu: 0.15, memory: 0.3, network: 0.1, disk: 0.05 },
     conditions: {
       pendingPods: 0,
@@ -79,6 +86,7 @@ export function clamp(x: number, lo: number, hi: number): number {
 export function sanitizeState(s: ClusterState): ClusterState {
   const out = healthyState();
   out.health = clamp(s.health, 0, 100);
+  out.anomaly = clamp(s.anomaly ?? 0, 0, 1);
   for (const k of LOAD_KEYS) out.load[k] = clamp(s.load[k], 0, 1);
   for (const k of CONDITION_KEYS) out.conditions[k] = clamp(s.conditions[k], 0, 1);
   return out;

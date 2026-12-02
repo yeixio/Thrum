@@ -74,6 +74,17 @@ Busy is not unhealthy. CPU and memory are reported as **load** and never lower t
 
 Each condition is a 0 to 1 severity that works at any cluster size: one bad node out of three is serious by proportion, and one out of five hundred still registers by count. Health is 0 to 100. Each condition removes its weight's share of what remains, so several symptoms of one outage do not immediately hit zero. Weights and thresholds are configurable.
 
+## Anomaly detection
+
+Separately from health, the collector learns what is normal for this cluster and reports when it behaves unlike itself. It tracks CPU, memory, network, disk, restart rate and API latency, each against a slowly moving average and spread.
+
+- **Unusual is not unhealthy.** The anomaly score never changes the health score. In the sound it is drift: pitch and filter wander and a faint beating appears, with none of the dissonance used for failures.
+- Nothing is reported for the first 10 minutes while it learns. A persistent change becomes the new normal after a few 30 minute windows.
+- Load can be unusual in either direction (traffic vanishing is as odd as a spike). Restarts and API latency only count when they rise.
+- The baseline lives in memory and is relearned when the collector restarts.
+
+Tuning lives in the `anomaly` section of the config file.
+
 ## API
 
 | Endpoint | Returns |
@@ -89,8 +100,10 @@ Each condition is a 0 to 1 severity that works at any cluster size: one bad node
   "state": {
     "health": 86,
     "load": { "cpu": 0.42, "memory": 0.61, "network": 0, "disk": 0 },
-    "conditions": { "pendingPods": 0, "crashLoop": 0.25, "nodeNotReady": 0, "apiLatency": 0, "failedWorkloads": 0 }
+    "conditions": { "pendingPods": 0, "crashLoop": 0.25, "nodeNotReady": 0, "apiLatency": 0, "failedWorkloads": 0 },
+    "anomaly": 0.4
   },
+  "anomaly": { "score": 0.4, "learning": false, "signals": { "network": 0.4 } },
   "detail": { "nodesTotal": 3, "nodesNotReady": 0, "podsTotal": 41, "podsCrashLooping": 1 }
 }
 ```

@@ -66,6 +66,7 @@ export class StateSmoother {
   private readonly load: Record<string, Channel> = {};
   private readonly cond: Record<string, Channel> = {};
   private readonly health: Channel;
+  private readonly anomaly: Channel;
   /** Multiplies both time constants. 1 is the default feel. */
   responseScale = 1;
 
@@ -81,6 +82,7 @@ export class StateSmoother {
     for (const k of LOAD_KEYS) this.load[k] = mk(init.load[k], opts.hysteresis);
     for (const k of CONDITION_KEYS) this.cond[k] = mk(init.conditions[k], opts.hysteresis);
     this.health = mk(init.health, opts.hysteresis * 100);
+    this.anomaly = mk(init.anomaly ?? 0, opts.hysteresis);
   }
 
   update(target: ClusterState, dt: number): ClusterState {
@@ -96,6 +98,7 @@ export class StateSmoother {
       const c = this.cond[k]!;
       out.conditions[k] = c.follow.update(c.hyst.update(t.conditions[k]), dt, attack, decay);
     }
+    out.anomaly = this.anomaly.follow.update(this.anomaly.hyst.update(t.anomaly ?? 0), dt, attack, decay);
     // Health falling is the "attack" direction.
     out.health = this.health.follow.update(this.health.hyst.update(t.health), dt, decay, attack);
     return out;

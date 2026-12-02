@@ -5,6 +5,8 @@ export interface LiveUpdate {
   cluster: string;
   time: string;
   state: ClusterState;
+  /** Present when the collector runs anomaly detection. */
+  anomaly?: { score: number; learning: boolean; signals?: Record<string, number> };
   detail: {
     nodesTotal: number;
     nodesNotReady: number;

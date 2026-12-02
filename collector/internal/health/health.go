@@ -33,6 +33,10 @@ type State struct {
 	Health     float64    `json:"health"`
 	Load       Load       `json:"load"`
 	Conditions Conditions `json:"conditions"`
+	// Anomaly is how unlike its usual self the cluster is behaving, 0..1.
+	// It is set by the anomaly detector, not by Evaluate, and it never
+	// affects Health: unusual is not the same as unhealthy.
+	Anomaly float64 `json:"anomaly"`
 }
 
 // Snapshot is a point-in-time count of what the collector observed.
@@ -68,6 +72,9 @@ type Snapshot struct {
 	CPUFraction         float64 `json:"-"`
 	MemoryFraction      float64 `json:"-"`
 	HasUsageFractions   bool    `json:"-"`
+
+	// RestartsTotal counts container restarts seen since the collector started.
+	RestartsTotal int64 `json:"restartsTotal"`
 
 	APIReachable bool          `json:"apiReachable"`
 	APILatency   time.Duration `json:"-"`

@@ -77,9 +77,12 @@ export function mapStateToParams(
   // Memory only becomes a pressure signal near the top of its range.
   const memPressure = sev(clamp((memory - 0.8) / 0.2, 0, 1));
   const critical = clamp((30 - s.health) / 30, 0, 1);
+  // Unusual behavior is heard as drift, not dissonance: the pitch and the
+  // filter wander and a faint beating appears, but no "wrong" notes.
+  const anomaly = sev(s.anomaly ?? 0);
 
   // Dissonant voices, then scaled together so they never exceed the ceiling.
-  let beat = clamp(0.7 * pending + 0.3 * unease, 0, 1);
+  let beat = clamp(0.7 * pending + 0.3 * unease + 0.2 * anomaly, 0, 1);
   let minorSecond = clamp(0.9 * crash + 0.25 * unease, 0, 1);
   let tritone = clamp(0.9 * failed + 0.4 * node, 0, 1);
   const total = beat + minorSecond + tritone;
@@ -102,7 +105,7 @@ export function mapStateToParams(
     grain: clamp(profile.grain + 0.55 * disk, 0, 1),
     swellDepth: clamp(profile.swellDepth, 0, 0.9),
     swellRate: profile.swellRate,
-    wanderCents: profile.wanderCents + 600 * latency,
+    wanderCents: profile.wanderCents + 600 * latency + 700 * anomaly,
 
     workGain: 0.5 * Math.pow(cpu, 1.5),
     tremRate: lerp(0.08, 2.2, network),
@@ -110,13 +113,13 @@ export function mapStateToParams(
 
     // The consonant bed comes forward as things go wrong, so the listener
     // has a "home" pitch to hear the dissonance against.
-    bedGain: clamp(profile.bed + 0.45 * Math.max(unease, node, crash, failed, pending), 0, 1),
+    bedGain: clamp(profile.bed + 0.45 * Math.max(unease, node, crash, failed, pending, 0.6 * anomaly), 0, 1),
     beatGain: beat,
     minorSecondGain: minorSecond,
     tritoneGain: tritone,
     // A node going NotReady drops the whole tonal center by up to a fourth.
     rootRatio: lerp(1, 0.75, node),
-    wobbleCents: clamp(45 * latency + 15 * unease, 0, 60),
+    wobbleCents: clamp(45 * latency + 15 * unease + 30 * anomaly, 0, 60),
     interruptDepth: 0.55 * critical,
   };
 }

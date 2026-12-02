@@ -110,6 +110,11 @@ const healthSlider = slider(
   },
 );
 
+const anomalySlider = slider($('anomaly-row'), 'Unusual activity', { ...unit, value: 0 }, (v) => {
+  state.anomaly = v;
+  push();
+});
+
 $<HTMLInputElement>('auto-health').addEventListener('change', (e) => {
   autoHealth = (e.target as HTMLInputElement).checked;
   changed();
@@ -180,6 +185,8 @@ function applyScenario(sc: Scenario, button: HTMLButtonElement): void {
   const base = healthyState();
   Object.assign(state.load, base.load, sc.load);
   Object.assign(state.conditions, base.conditions, sc.conditions);
+  state.anomaly = sc.anomaly ?? 0;
+  anomalySlider.set(state.anomaly);
   for (const k of LOAD_KEYS) sliders[k]!.set(state.load[k]);
   for (const k of CONDITION_KEYS) sliders[k]!.set(state.conditions[k]);
   autoHealth = true;
@@ -243,6 +250,15 @@ const SIMULATOR_NOTE = isDesktop
 let trayHealth = -1;
 let lastUpdate: LiveUpdate | null = null;
 
+const ANOMALY_LABELS: Record<string, string> = {
+  cpu: 'CPU',
+  memory: 'memory',
+  network: 'network activity',
+  disk: 'disk activity',
+  restarts: 'restart rate',
+  apiLatency: 'API latency',
+};
+
 function describe(u: LiveUpdate): string {
   const d = u.detail;
   const parts = [
@@ -258,6 +274,9 @@ function describe(u: LiveUpdate): string {
   if (!d.metricsAvailable && !d.prometheusAvailable) parts.push('no metrics-server, so CPU and memory are not heard');
   if (!d.prometheusAvailable) parts.push('no Prometheus, so network and disk are not heard');
   if (!d.apiReachable) parts.push('API server unreachable');
+  const unusual = Object.keys(u.anomaly?.signals ?? {});
+  if (unusual.length) parts.push(`unusual ${unusual.map((n) => ANOMALY_LABELS[n] ?? n).join(' and ')}`);
+  else if (u.anomaly?.learning) parts.push('still learning what is normal');
   return `Live: ${u.cluster || 'cluster'}. ${parts.join(', ')}.`;
 }
 
@@ -323,6 +342,8 @@ liveButton.addEventListener('click', async () => {
       Object.assign(state.load, u.state.load);
       Object.assign(state.conditions, u.state.conditions);
       state.health = u.state.health;
+      state.anomaly = u.state.anomaly ?? 0;
+      anomalySlider.set(state.anomaly);
       for (const k of LOAD_KEYS) sliders[k]!.set(state.load[k]);
       for (const k of CONDITION_KEYS) sliders[k]!.set(state.conditions[k]);
       healthSlider.set(state.health);
