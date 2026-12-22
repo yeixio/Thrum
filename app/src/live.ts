@@ -1,4 +1,5 @@
 import { sanitizeState, EVENT_TYPES, type ClusterState, type EventType } from '@thrum/engine';
+import type { HistoryLog, Problem } from './problems';
 
 /** One update from the collector's /v1/stream endpoint. */
 export interface LiveUpdate {
@@ -7,6 +8,10 @@ export interface LiveUpdate {
   state: ClusterState;
   /** Present when the collector runs anomaly detection. */
   anomaly?: { score: number; learning: boolean; signals?: Record<string, number> };
+  /** The most serious first. Missing from collectors older than this app. */
+  problems?: Problem[];
+  /** How many there are, when the list was cut short. */
+  problemsTotal?: number;
   detail: {
     nodesTotal: number;
     nodesNotReady: number;
@@ -27,6 +32,14 @@ export interface LiveHandlers {
   onUpdate(update: LiveUpdate): void;
   onEvent(type: EventType, name: string): void;
   onStatus(status: 'connecting' | 'connected' | 'reconnecting'): void;
+}
+
+/** Asks a collector what went wrong recently. */
+export async function fetchHistory(baseUrl: string, token: string): Promise<HistoryLog> {
+  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const res = await fetch(new URL('/v1/history', baseUrl), { headers });
+  if (!res.ok) throw new Error(`the collector answered ${res.status}`);
+  return (await res.json()) as HistoryLog;
 }
 
 /**

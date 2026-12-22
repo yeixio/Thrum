@@ -91,6 +91,7 @@ Tuning lives in the `anomaly` section of the config file.
 |---|---|
 | `GET /healthz` | `ok` when the collector is running |
 | `GET /v1/state` | The latest state as JSON |
+| `GET /v1/history` | Problems and events of the last 6 hours, the latest first |
 | `GET /v1/stream` | Server-sent events: `state` on every update, `event` for restarts, deployments, scaling and failures |
 
 ```json
@@ -103,10 +104,26 @@ Tuning lives in the `anomaly` section of the config file.
     "conditions": { "pendingPods": 0, "crashLoop": 0.25, "nodeNotReady": 0, "apiLatency": 0, "failedWorkloads": 0 },
     "anomaly": 0.4
   },
+  "problems": [
+    {
+      "type": "podCrashLooping",
+      "namespace": "media",
+      "name": "indexer-0",
+      "detail": "Container main has restarted 14 times (OOMKilled, exit code 137).",
+      "since": "2026-01-01T11:42:00Z"
+    }
+  ],
+  "problemsTotal": 1,
   "anomaly": { "score": 0.4, "learning": false, "signals": { "network": 0.4 } },
   "detail": { "nodesTotal": 3, "nodesNotReady": 0, "podsTotal": 41, "podsCrashLooping": 1 }
 }
 ```
+
+### Problems and history
+
+`problems` names what lowers the health score, the most serious first. It holds at most 50, and `problemsTotal` counts them all. `since` is missing when a problem was already there at startup and the cluster does not say when it began. The types are `apiUnreachable`, `nodeNotReady`, `deploymentUnavailable`, `podCrashLooping`, `podFailing`, `podPending`, `nodePressure` and `apiSlow`.
+
+`/v1/history` remembers problems after they end, with the lowest health score while each lasted, and counts repeated events together. A problem that comes back within 10 minutes counts as the same one. The history lives in memory, so it starts empty when the collector restarts.
 
 ## Security
 

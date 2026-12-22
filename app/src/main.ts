@@ -27,7 +27,8 @@ import {
 } from './custom';
 import { deriveHealth } from './demo-health';
 import { isDesktop, listContexts, onTrayToggleSound, setTray, startCollector, stopCollector } from './desktop';
-import { connectLive, type LiveUpdate } from './live';
+import { connectLive, fetchHistory, type LiveUpdate } from './live';
+import { currentRows, pastRows, type HistoryLog, type Row } from './problems';
 import { SCENARIOS, type Scenario } from './scenarios';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -51,6 +52,14 @@ interface Source {
   engine: SoundscapeEngine | null;
   /** Live only. */
   note: string;
+  /** The last update, for the list of what is wrong. */
+  update?: LiveUpdate;
+  history?: HistoryLog;
+  historyError?: string;
+  /** When the history was last asked for, so that it is not asked too often. */
+  historyAsked?: number;
+  loadHistory?: () => Promise<HistoryLog>;
+  offline?: boolean;
   close?: () => void;
   context?: string;
   row?: { root: HTMLElement; health: HTMLElement; note: HTMLElement; mute: HTMLButtonElement; solo: HTMLButtonElement };
@@ -362,7 +371,93 @@ function focus(id: string): void {
   $('focus-name').textContent = src.kind === 'live' ? src.name : 'health heard';
   bins = null;
   refreshRows();
+  showAllPast = false;
+  void refreshHistory(src);
+  renderProblems();
 }
+
+// ---- what is wrong -----------------------------------------------------
+
+const HISTORY_EVERY_MS = 10_000;
+const PAST_SHOWN = 8;
+let showAllPast = false;
+
+/** Rebuilds a list only if its text changed, so that it can be read and selected. */
+function renderRows(list: HTMLElement, rows: Row[]): void {
+  const key = JSON.stringify(rows);
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren(
+    ...rows.map((r) => {
+      const li = document.createElement('li');
+      const what = document.createElement('span');
+      const which = document.createElement('strong');
+      which.textContent = r.which;
+      what.append(r.which ? `${r.what}: ` : r.what, which);
+      const when = document.createElement('span');
+      when.className = 'when';
+      when.textContent = r.when;
+      li.append(what, when);
+      if (r.detail) {
+        const detail = document.createElement('small');
+        detail.textContent = r.detail;
+        li.append(detail);
+      }
+      return li;
+    }),
+  );
+}
+
+/** Shows what is and was wrong with the focused cluster. */
+function renderProblems(): void {
+  const src = focused();
+  $('problems').hidden = src.kind !== 'live';
+  if (src.kind !== 'live') return;
+  const now = new Date();
+  const u = src.update;
+  const problems = u?.problems ?? [];
+  $('problems-hint').textContent = src.offline ? `on ${src.name} when it was last reached` : `on ${src.name}`;
+  renderRows($('problems-now'), currentRows(problems, now));
+  const more = (u?.problemsTotal ?? 0) - problems.length;
+  const stale = u && !u.detail.apiReachable ? 'The rest of the list may be out of date. ' : '';
+  $('problems-note').textContent = !u
+    ? 'Waiting for the collector.'
+    : !u.problems
+      ? 'This collector is too old to name problems. Update it to see them here.'
+      : more > 0
+        ? `${stale}And ${more} more.`
+        : problems.length
+          ? stale
+          : 'Nothing is wrong.';
+
+  const past = src.history ? pastRows(src.history, EVENT_LABELS, now) : [];
+  renderRows($('problems-past'), showAllPast ? past : past.slice(0, PAST_SHOWN));
+  $('past-note').textContent = src.historyError && u?.problems
+    ? `Could not load the history: ${src.historyError}.`
+    : src.history && past.length === 0
+      ? 'Nothing yet. The collector remembers from when it started.'
+      : '';
+  const toggle = $('past-more');
+  toggle.hidden = past.length <= PAST_SHOWN;
+  toggle.textContent = showAllPast ? 'Show fewer' : `Show all ${past.length}`;
+}
+
+async function refreshHistory(src: Source): Promise<void> {
+  if (!src.loadHistory || Date.now() - (src.historyAsked ?? 0) < HISTORY_EVERY_MS) return;
+  src.historyAsked = Date.now();
+  try {
+    src.history = await src.loadHistory();
+    src.historyError = undefined;
+  } catch (err) {
+    src.historyError = err instanceof Error ? err.message : String(err);
+  }
+  if (focusedId === src.id) renderProblems();
+}
+
+$('past-more').addEventListener('click', () => {
+  showAllPast = !showAllPast;
+  renderProblems();
+});
 
 // ---- live clusters ----------------------------------------------------
 
@@ -465,12 +560,15 @@ liveButton.addEventListener('click', async () => {
     engine: null,
     note: 'Connecting…',
     context: target.context,
+    loadHistory: () => fetchHistory(target.base, target.token),
   };
   let named = false;
   src.close = connectLive(target.base, target.token, {
     onStatus(status) {
       if (status === 'reconnecting') src.note = 'Cannot reach the collector. Retrying…';
+      src.offline = status === 'reconnecting';
       refreshRows();
+      if (focusedId === src.id) renderProblems();
     },
     onUpdate(u) {
       if (!named && u.cluster && !target.context) {
@@ -481,8 +579,13 @@ liveButton.addEventListener('click', async () => {
       }
       src.state = u.state;
       src.note = describe(u);
+      src.update = u;
       src.engine?.setState(src.state);
-      if (focusedId === src.id) showState(src.state);
+      if (focusedId === src.id) {
+        showState(src.state);
+        void refreshHistory(src);
+        renderProblems();
+      }
       refreshRows();
       updateTray();
     },

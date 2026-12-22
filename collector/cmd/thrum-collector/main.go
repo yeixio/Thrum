@@ -28,6 +28,7 @@ import (
 	"github.com/yeixio/thrum/collector/internal/anomaly"
 	"github.com/yeixio/thrum/collector/internal/collect"
 	"github.com/yeixio/thrum/collector/internal/health"
+	"github.com/yeixio/thrum/collector/internal/history"
 	"github.com/yeixio/thrum/collector/internal/prom"
 	"github.com/yeixio/thrum/collector/internal/server"
 )
@@ -102,6 +103,10 @@ func (a *anomalyTracker) observe(now time.Time, st health.State, snap health.Sna
 	values["restarts"] = a.restartRate(now, snap.RestartsTotal)
 	return a.det.Observe(now, values)
 }
+
+// maxProblems limits how many problems each update carries. In a large
+// outage nobody reads further, and updates go out every couple of seconds.
+const maxProblems = 50
 
 func main() {
 	if err := run(); err != nil {
@@ -234,6 +239,7 @@ func run() error {
 	if !cfg.Anomaly.Disabled {
 		tracker = &anomalyTracker{det: anomaly.New(cfg.Anomaly, anomalySignals)}
 	}
+	past := history.New()
 	observe := func() (server.Payload, error) {
 		snap, err := col.Snapshot(ctx)
 		if err != nil {
@@ -241,6 +247,10 @@ func run() error {
 		}
 		now := time.Now()
 		p := server.Payload{Cluster: clusterName, Time: now.UTC(), State: health.Evaluate(snap, hcfg), Detail: snap}
+		// The history sees every problem, not just those that are sent.
+		problems := past.Observe(now, p.State.Health, health.Problems(snap, p.State))
+		p.ProblemsTotal = len(problems)
+		p.Problems = problems[:min(len(problems), maxProblems)]
 		if tracker != nil {
 			res := tracker.observe(now, p.State, snap)
 			p.State.Anomaly = res.Score
@@ -262,6 +272,7 @@ func run() error {
 	hub := server.NewHub()
 	hub.Token = token
 	hub.AllowOrigins = cfg.AllowOrigins
+	hub.History = func() any { return past.Log(time.Now()) }
 	srv := &http.Server{Addr: addr, Handler: hub.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -307,6 +318,7 @@ func run() error {
 			case <-ctx.Done():
 				return
 			case e := <-col.Events():
+				past.Event(e)
 				hub.PublishEvent(e)
 			}
 		}

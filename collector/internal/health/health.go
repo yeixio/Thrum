@@ -79,6 +79,10 @@ type Snapshot struct {
 	APIReachable bool          `json:"apiReachable"`
 	APILatency   time.Duration `json:"-"`
 	APILatencyMS float64       `json:"apiLatencyMs"`
+
+	// Problems names the nodes, pods and deployments behind the counts.
+	// It is published separately, see Problems.
+	Problems []Problem `json:"-"`
 }
 
 // Weights say what fraction of the remaining health each fully severe

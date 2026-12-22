@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,6 +60,7 @@ func pod(ns, name string, phase corev1.PodPhase, waiting string) corev1.Pod {
 	if waiting != "" {
 		cs.State.Waiting = &corev1.ContainerStateWaiting{Reason: waiting}
 		cs.RestartCount = 12
+		cs.LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled"}
 	}
 	p.Status.ContainerStatuses = []corev1.ContainerStatus{cs}
 	return p
@@ -69,11 +71,16 @@ func deployment(ns, name string, replicas int32, available bool) appsv1.Deployme
 	if !available {
 		st = corev1.ConditionFalse
 	}
+	ready := replicas
+	if !available {
+		ready = 0
+	}
 	return appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, ResourceVersion: "1", Generation: 1},
 		Spec:       appsv1.DeploymentSpec{Replicas: &replicas},
 		Status: appsv1.DeploymentStatus{
-			Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentAvailable, Status: st}},
+			AvailableReplicas: ready,
+			Conditions:        []appsv1.DeploymentCondition{{Type: appsv1.DeploymentAvailable, Status: st}},
 		},
 	}
 }
@@ -119,6 +126,10 @@ func Scenario(name string) (Cluster, error) {
 			pod("shop", "api-2", corev1.PodRunning, "CrashLoopBackOff"),
 			pod("shop", "worker-0", corev1.PodPending, ""),
 		)
+		c.Pods[len(c.Pods)-1].Status.Conditions = []corev1.PodCondition{{
+			Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable",
+			Message: "0/3 nodes are available: 1 node is not ready, 2 Insufficient memory.",
+		}}
 		c.Deployments[1] = deployment("shop", "api", 3, false)
 	default:
 		return c, fmt.Errorf("unknown scenario %q (want healthy, busy or failing)", name)
@@ -142,12 +153,15 @@ func typeMeta(kind, apiVersion string) metav1.TypeMeta {
 
 // Handler serves list and watch requests for the cluster. Nothing ever
 // changes, so a watch stays quiet after any initial events it was asked for.
+// Each handler has its own resource version, so a collector that was watching
+// an earlier one is told to start over and sees the difference.
 func Handler(c Cluster) http.Handler {
 	writeJSON := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)
 	}
-	meta := metav1.ListMeta{ResourceVersion: "1"}
+	version := strconv.FormatInt(time.Now().UnixNano(), 10)
+	meta := metav1.ListMeta{ResourceVersion: version}
 
 	serve := func(res collection) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -165,6 +179,15 @@ func Handler(c Cluster) http.Handler {
 				writeJSON(w, res.list(res.items(ns)))
 				return
 			}
+			if rv := q.Get("resourceVersion"); q.Get("sendInitialEvents") != "true" && rv != "" && rv != "0" && rv != version {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusGone)
+				_ = json.NewEncoder(w).Encode(metav1.Status{
+					TypeMeta: typeMeta("Status", "v1"), Status: metav1.StatusFailure,
+					Reason: metav1.StatusReasonExpired, Code: http.StatusGone,
+				})
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			enc := json.NewEncoder(w)
@@ -177,7 +200,7 @@ func Handler(c Cluster) http.Handler {
 				_ = enc.Encode(map[string]any{"type": "BOOKMARK", "object": map[string]any{
 					"kind": res.kind, "apiVersion": res.apiVersion,
 					"metadata": map[string]any{
-						"resourceVersion": "1",
+						"resourceVersion": version,
 						"annotations":     map[string]string{"k8s.io/initial-events-end": "true"},
 					},
 				}})
