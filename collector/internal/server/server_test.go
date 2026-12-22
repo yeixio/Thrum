@@ -169,3 +169,24 @@ func TestStreamSendsLatestStateThenUpdatesAndEvents(t *testing.T) {
 		t.Fatalf("event: %s %s", kind, data)
 	}
 }
+
+func TestHistoryEndpoint(t *testing.T) {
+	hub := NewHub()
+	hub.Token = "secret"
+	srv := httptest.NewServer(hub.Handler())
+	defer srv.Close()
+	auth := map[string]string{"Authorization": "Bearer secret"}
+
+	if res := get(t, srv, "/v1/history", auth); res.StatusCode != http.StatusNotFound {
+		t.Errorf("without a history: %d", res.StatusCode)
+	}
+	hub.History = func() any { return map[string]int{"n": 1} }
+	if res := get(t, srv, "/v1/history", nil); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("without a token: %d", res.StatusCode)
+	}
+	var got map[string]int
+	res := get(t, srv, "/v1/history", auth)
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil || got["n"] != 1 {
+		t.Errorf("got %v, %v", got, err)
+	}
+}

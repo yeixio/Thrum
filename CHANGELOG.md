@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Anomaly detection with a learned baseline, reported beside health and heard as drift.
 - Several clusters at once, each with its own home pitch and noise profile, with a level, mute and solo per cluster (`SoundscapeMixer`).
 - Custom sound profiles with an editor in the app, import and export as a file, and custom event signatures in that file.
+- A list of what is wrong, naming the nodes, pods and deployments and why, and a 6 hour history of problems and events (`problems` in the state, and `GET /v1/history`).
 - Release workflow that builds installers for macOS, Linux and Windows from a version tag.
 
 ### Changed

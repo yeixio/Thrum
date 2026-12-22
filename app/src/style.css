@@ -368,3 +368,69 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
+
+.problems {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.problems li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 16px;
+  padding: 8px 0 8px 12px;
+  border-left: 3px solid hsl(10 65% 55%);
+}
+
+.problems li + li {
+  margin-top: 6px;
+}
+
+.problems.past li {
+  border-left-color: var(--line);
+}
+
+.problems strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.problems small {
+  grid-column: 1 / 3;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.problems .when {
+  color: var(--muted);
+  font-size: 13px;
+  text-align: right;
+}
+
+h2.later {
+  margin-top: 20px;
+}
+
+#problems .note:empty {
+  display: none;
+}
+
+#past-more {
+  margin-top: 10px;
+}
+
+@media (max-width: 480px) {
+  .problems li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .problems small {
+    grid-column: 1;
+  }
+
+  .problems .when {
+    text-align: left;
+  }
+}

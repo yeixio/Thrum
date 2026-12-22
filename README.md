@@ -106,6 +106,10 @@ State changes are smoothed with hysteresis and separate attack and decay times, 
 
 Connect as many clusters as you like. Each one gets its own sound identity: a home pitch (the pitches are a fifth, a third or an octave apart, so healthy clusters sound like one chord) and a noise profile of its own, which you can change. A cluster in trouble pulls its own voice out of tune, so you can tell which one it is without looking. Every cluster has a level, a mute and a solo, and the tray shows whichever cluster is least healthy.
 
+### What was that?
+
+When something sounds wrong, look at **What's wrong** in the app. It names the nodes, pods and deployments behind the sound, says why in the cluster's own words, and how long it has lasted. Under it is what went wrong earlier, for when you only wonder about a sound an hour later. The collector remembers the last 6 hours, from when it started.
+
 ### Your own profiles
 
 If none of the eight profiles suits you, make your own under **Your profiles** in the app: mix the noise colors, set brightness, swell and drift, and hear the change as you go. Profiles can be exported and shared as a file, and that file can also replace the event sounds. See [docs/custom-profiles.md](docs/custom-profiles.md).
@@ -152,7 +156,7 @@ Contributions of every size are welcome: code, sound design, docs, bug reports a
 ### Development
 
 ```sh
-npm test            # engine unit tests
+npm test            # engine and app unit tests
 npm run typecheck   # type check engine and app
 npm run build       # production build of the app
 

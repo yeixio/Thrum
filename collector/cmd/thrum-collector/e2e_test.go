@@ -110,4 +110,10 @@ func TestCollectorEndToEnd(t *testing.T) {
 	if failing.Detail.NodesNotReady != 1 || failing.Detail.PodsCrashLooping != 3 {
 		t.Errorf("failing detail: %+v", failing.Detail)
 	}
+	if len(healthy.Problems) != 0 {
+		t.Errorf("healthy problems: %+v", healthy.Problems)
+	}
+	if failing.ProblemsTotal != 6 || len(failing.Problems) != 6 || failing.Problems[0].Name != "node-c" {
+		t.Errorf("failing problems: %+v", failing.Problems)
+	}
 }

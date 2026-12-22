@@ -352,20 +352,13 @@ func (c *Collector) classify(p *corev1.Pod, now time.Time) podClass {
 	if p.Status.Phase == corev1.PodFailed {
 		// Failed pods (evictions, finished jobs) can linger for days.
 		// Only recent failures say anything about current health.
-		at := p.CreationTimestamp.Time
-		for _, s := range p.Status.ContainerStatuses {
-			if t := s.State.Terminated; t != nil && t.FinishedAt.After(at) {
-				at = t.FinishedAt.Time
-			}
-		}
-		if now.Sub(at) <= c.opts.FailedWindow {
+		if now.Sub(failedAt(p)) <= c.opts.FailedWindow {
 			return podFailing
 		}
 		return podIgnored
 	}
-	statuses := append(append([]corev1.ContainerStatus{}, p.Status.InitContainerStatuses...), p.Status.ContainerStatuses...)
 	failing := false
-	for _, s := range statuses {
+	for _, s := range containerStatuses(p) {
 		if w := s.State.Waiting; w != nil {
 			if w.Reason == "CrashLoopBackOff" {
 				return podCrashLooping
@@ -397,10 +390,12 @@ func (c *Collector) Snapshot(ctx context.Context) (health.Snapshot, error) {
 		s.NodesTotal++
 		if !nodeReady(n) {
 			s.NodesNotReady++
+			s.Problems = append(s.Problems, nodeNotReadyProblem(n))
 			continue
 		}
 		if nodeUnderPressure(n) {
 			s.NodesUnderPressure++
+			s.Problems = append(s.Problems, nodePressureProblem(n))
 		}
 		// Capacity only counts nodes that can actually run work.
 		s.CPUCapacity += n.Status.Allocatable.Cpu().AsApproximateFloat64()
@@ -420,10 +415,13 @@ func (c *Collector) Snapshot(ctx context.Context) (health.Snapshot, error) {
 			continue
 		case podPending:
 			s.PodsPending++
+			s.Problems = append(s.Problems, podPendingProblem(p))
 		case podCrashLooping:
 			s.PodsCrashLooping++
+			s.Problems = append(s.Problems, podCrashProblem(p))
 		case podFailing:
 			s.PodsFailing++
+			s.Problems = append(s.Problems, podFailingProblem(p))
 		}
 		s.PodsTotal++
 	}
@@ -439,6 +437,7 @@ func (c *Collector) Snapshot(ctx context.Context) (health.Snapshot, error) {
 		s.DeploymentsTotal++
 		if deploymentUnavailable(d) {
 			s.DeploymentsUnavailable++
+			s.Problems = append(s.Problems, deploymentProblem(d))
 		}
 	}
 

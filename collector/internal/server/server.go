@@ -2,6 +2,7 @@
 //
 //	GET /healthz    liveness of the collector itself
 //	GET /v1/state   the latest state as JSON
+//	GET /v1/history what went wrong recently, and when
 //	GET /v1/stream  server-sent events: "state" on every update, "event" for cluster events
 package server
 
@@ -27,6 +28,10 @@ type Payload struct {
 	Time    time.Time       `json:"time"`
 	State   health.State    `json:"state"`
 	Detail  health.Snapshot `json:"detail"`
+	// Problems names what is wrong, the most serious first. A long list is
+	// cut short, and ProblemsTotal says how many there are.
+	Problems      []health.Problem `json:"problems"`
+	ProblemsTotal int              `json:"problemsTotal"`
 	// Anomaly explains State.Anomaly: which signals are unusual, and
 	// whether the baseline is still being learned.
 	Anomaly *anomaly.Result `json:"anomaly,omitempty"`
@@ -44,6 +49,8 @@ type Hub struct {
 	// AllowOrigins lists extra browser origins allowed to read the API.
 	// Loopback origins and the desktop app are always allowed.
 	AllowOrigins []string
+	// History, when set, supplies the answer to /v1/history.
+	History func() any
 
 	mu     sync.RWMutex
 	latest []byte
@@ -153,6 +160,7 @@ func (h *Hub) Handler() http.Handler {
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	mux.HandleFunc("/v1/state", h.guard(h.serveState))
+	mux.HandleFunc("/v1/history", h.guard(h.serveHistory))
 	mux.HandleFunc("/v1/stream", h.guard(h.serveStream))
 	return mux
 }
@@ -168,6 +176,16 @@ func (h *Hub) serveState(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
+}
+
+func (h *Hub) serveHistory(w http.ResponseWriter, r *http.Request) {
+	if h.History == nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(h.History())
 }
 
 func (h *Hub) serveStream(w http.ResponseWriter, r *http.Request) {
